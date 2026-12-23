@@ -406,10 +406,12 @@ export async function addCustomerMessage(input: {
       sentAt: input.sentAt ?? NOW,
     });
     sql("UPDATE cases SET analysis = 'pending', analysis_since = ? WHERE id = ?").run(Date.now(), row.id);
-    voidDecision(row.id);
+    const { verdict, actionDone } = toCase(row);
+    const refunded = verdict.isRefund && actionDone;
+    if (!refunded) voidDecision(row.id);
     bump(row.id);
     if (row.status === "resolved") {
-      sql("UPDATE cases SET status = 'open', shipment_stopped = 0 WHERE id = ?").run(row.id);
+      sql("UPDATE cases SET status = 'open', shipment_stopped = shipment_stopped AND ? WHERE id = ?").run(Number(refunded), row.id);
       record(row.id, "reopened", "customer", "Nuevo mensaje del cliente");
     }
     return toCase(requireRow(row.id));

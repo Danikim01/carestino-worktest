@@ -163,7 +163,7 @@ test("5: approval and marks are void after a new message, product change or dism
     assert.equal((await read(id)).refundDecision.status, "pending");
     assert.equal((await read(id)).actionDone, false);
   };
-  await ready();
+  await approve(id, "manager");
   await follow(id);
   await isVoid();
   await saveFacts(id, facts({ physicalRisk: true }));
@@ -179,6 +179,33 @@ test("5: approval and marks are void after a new message, product change or dism
   await approve(id, "manager");
   const approval = (await listEvents(id)).findLast((event) => event.kind === "approved")!;
   assert.match(approval.detail, /150\.000.*Silla/);
+});
+
+test("a later message keeps a refund already done, so nobody refunds twice", async () => {
+  for (const closeFirst of [false, true]) {
+    const id = await make();
+    await approve(id, "manager");
+    await sendReply(id, "La devolución está aprobada.");
+    await setActionDone(id, true);
+    if (closeFirst) assert.deepEqual(await closeCase(id), { ok: true });
+    await follow(id);
+    await saveFacts(id, facts());
+    assert.equal((await read(id)).actionDone, true);
+    assert.equal((await read(id)).refundDecision.status, "approved");
+    assert.deepEqual(await closeCase(id), { ok: false, missing: ["Avisarle al cliente la decisión"] });
+    await sendReply(id, "De nada");
+    assert.deepEqual(await closeCase(id), { ok: true });
+  }
+});
+
+test("a reopened case without a refund starts its marks over", async () => {
+  const id = await make({}, { type: "praise_or_question" });
+  await sendReply(id, "Hola");
+  await setActionDone(id, true);
+  assert.deepEqual(await closeCase(id), { ok: true });
+  await follow(id);
+  assert.equal((await read(id)).status, "open");
+  assert.equal((await read(id)).actionDone, false);
 });
 
 test("6: approving or replying from an old screen is refused, a fresh one works after the draft arrives", async () => {

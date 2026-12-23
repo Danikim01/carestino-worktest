@@ -109,9 +109,8 @@ test("a new message resets analysis and draft, and reopens a resolved case", asy
   const reopened = await add({ caseId: id });
   assert.equal(reopened.status, "open");
   assert.equal(reopened.analysis, "pending");
-  assert.equal(reopened.actionDone, false);
-  assert.equal(reopened.refundDecision.status, "pending");
-  assert.equal(reopened.shipmentStopped, false);
+  assert.equal(reopened.actionDone, true);
+  assert.equal(reopened.shipmentStopped, true);
   assert.equal(reopened.draft, null);
   assert.equal(reopened.draftWarning, null);
 });
@@ -218,7 +217,7 @@ test("a reply before the latest customer message does not count", async () => {
   await saveFacts(id, facts());
   assert.deepEqual(await closeCase(id), {
     ok: false,
-    missing: ["Responder el último mensaje", "Marcar la devolución como hecha"],
+    missing: ["Responder el último mensaje"],
   });
 });
 

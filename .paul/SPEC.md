@@ -174,6 +174,7 @@ La persona encargada puede cambiar su decisión hasta que la devolución figure 
 El servidor valida estas condiciones, no solo la pantalla.
 Un caso sin clasificar no se puede cerrar: el equipo elige o corrige el tipo a mano y las reglas se recalculan.
 La decisión sobre la devolución y las marcas de acción se anulan con un mensaje nuevo del cliente, un cambio de tipo, precio, producto o fecha de entrega, un cambio o descarte del riesgo, una unión o una reapertura.
+Hay una excepción: si la devolución ya figura como hecha, un mensaje nuevo conserva la decisión y la marca, para que nadie devuelva dos veces.
 "Envío frenado" es un hecho físico y solo se borra al reabrir un caso resuelto.
 Corregir el tipo obliga además a responder de nuevo.
 La aprobación registra el monto y el producto que se revisaron.
