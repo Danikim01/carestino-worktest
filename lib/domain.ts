@@ -1,6 +1,24 @@
 import { z } from "zod";
+import { LIMITS, clockLabel, formatMoney } from "./rules.ts";
 
 export const NOW = "2027-03-10 09:00";
+
+export const POLICY_TOPICS = ["shipping_cutoff", "replacement", "warranty", "refund_approval"] as const;
+
+export type PolicyTopic = (typeof POLICY_TOPICS)[number];
+
+const POLICY_TEXTS: Record<PolicyTopic, () => string> = {
+  shipping_cutoff: () =>
+    `Los envíos del día salen a las ${clockLabel(LIMITS.shippingTime)}. Podés cambiar la dirección o cancelar hasta las ${clockLabel(LIMITS.cutoffTime)} de ese día.`,
+  replacement: () =>
+    `Si falta algo, o el producto llegó equivocado o dañado, lo reponemos sin cargo si nos avisás dentro de los ${LIMITS.claimWindowDays} días de la entrega.`,
+  warranty: () =>
+    `Las fallas tienen garantía por ${LIMITS.warrantyYears} ${LIMITS.warrantyYears === 1 ? "año" : "años"} desde la compra.`,
+  refund_approval: () =>
+    `Las devoluciones de más de ${formatMoney(LIMITS.approvalPrice)} las tiene que aprobar la persona encargada.`,
+};
+
+export const policyText = (topic: PolicyTopic) => POLICY_TEXTS[topic]();
 
 export const factsSchema = z.object({
   type: z.enum([
@@ -27,6 +45,10 @@ export const factsSchema = z.object({
   photoFindings: z.string().nullable().describe("Qué se ve en la foto, o null"),
   thirdPartyNames: z.array(z.string()).describe("Nombres de otras personas que aparecen en la foto"),
   batch: z.string().nullable().describe("Lote mencionado, o null"),
+  policyTopics: z
+    .array(z.enum(POLICY_TOPICS))
+    .default([])
+    .describe("Reglas por las que el cliente pregunta, o lista vacía"),
   summary: z.string().describe("Una oración para el equipo"),
 });
 

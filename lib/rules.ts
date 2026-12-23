@@ -1,10 +1,15 @@
 import type { Coverage, Facts, Order, Priority, Verdict } from "./domain.ts";
 
-const APPROVAL_PRICE_LIMIT = 100000;
-const CUTOFF_TIME = "12:00";
-const CUTOFF_LABEL = CUTOFF_TIME.replace(":00", "");
-const CLAIM_WINDOW_DAYS = 10;
-const WARRANTY_YEARS = 1;
+export const LIMITS = {
+  approvalPrice: 100000,
+  cutoffTime: "12:00",
+  shippingTime: "14:00",
+  claimWindowDays: 10,
+  warrantyYears: 1,
+};
+
+export const clockLabel = (time: string) => time.replace(/^0/, "").replace(":00", "");
+export const formatMoney = (amount: number) => `$${amount.toLocaleString("es-AR")}`;
 
 const PRIORITY_RANK: Record<Priority, number> = { risk: 0, due_today: 1, normal: 2, low: 3 };
 const REFUND_TYPES: Facts["type"][] = ["cancellation", "double_charge", "return"];
@@ -16,7 +21,7 @@ function parseDateTime(value: string | null): string | null {
   return date.toISOString().slice(0, 16).replace("T", " ") === value ? value : null;
 }
 
-function parseDay(value: string | null): string | null {
+export function parseDay(value: string | null): string | null {
   return value && parseDateTime(`${value} 00:00`) ? value : null;
 }
 
@@ -25,7 +30,7 @@ function shiftDay(day: string, years: number, days: number): string {
   return new Date(Date.UTC(year + years, month - 1, date + days)).toISOString().slice(0, 10);
 }
 
-const showDay = (day: string) => day.split("-").reverse().join("/");
+export const showDay = (day: string) => day.split("-").reverse().join("/");
 
 function coverageOf(facts: Facts, deliveryDay: string | null, today: string): Coverage {
   const none = (status: "not_applicable" | "to_confirm", detail: string): Coverage => ({
@@ -48,11 +53,11 @@ function coverageOf(facts: Facts, deliveryDay: string | null, today: string): Co
     const purchaseDay = parseDay(facts.purchaseDate);
     const start = purchaseDay ?? deliveryDay;
     if (!start) return none("to_confirm", "Dato a confirmar: fecha de compra");
-    return window(shiftDay(start, WARRANTY_YEARS, 0), !purchaseDay, "Plazo de garantía");
+    return window(shiftDay(start, LIMITS.warrantyYears, 0), !purchaseDay, "Plazo de garantía");
   }
   if (facts.type === "wrong_damaged_or_missing") {
     if (!deliveryDay) return none("to_confirm", "Dato a confirmar: fecha de entrega");
-    return window(shiftDay(deliveryDay, 0, CLAIM_WINDOW_DAYS), false, `Plazo de ${CLAIM_WINDOW_DAYS} días`);
+    return window(shiftDay(deliveryDay, 0, LIMITS.claimWindowDays), false, `Plazo de ${LIMITS.claimWindowDays} días`);
   }
   if (facts.type === "unclear") return none("to_confirm", "Dato a confirmar: cuál es el problema");
   if (facts.type === "damaged_packaging") return none("not_applicable", "Producto sano: no corresponde reposición");
@@ -60,21 +65,26 @@ function coverageOf(facts: Facts, deliveryDay: string | null, today: string): Co
 }
 
 function actionFor(facts: Facts, coverage: Coverage, cutoff: string | null, late: boolean): string {
-  if (facts.physicalRisk) return "Indicar que deje de usar el producto y reemplazarlo.";
+  if (facts.physicalRisk) {
+    return coverage.status === "covered"
+      ? "Indicar que deje de usar el producto y reemplazarlo."
+      : `Indicar que deje de usar el producto. ${coverage.detail}: revisar el caso sin prometer reemplazo.`;
+  }
+  const cutoffLabel = clockLabel(LIMITS.cutoffTime);
 
   switch (facts.type) {
     case "cancellation":
       if (!cutoff) return "Frenar el envío si todavía no salió y confirmar la fecha de entrega.";
       return late
-        ? `Ya pasó el corte de las ${CUTOFF_LABEL}: no prometer la cancelación. Consultar si el envío se puede frenar.`
+        ? `Ya pasó el corte de las ${cutoffLabel}: no prometer la cancelación. Consultar si el envío se puede frenar.`
         : "Frenar el envío ahora y procesar la devolución después.";
     case "address_change": {
-      if (late) return `Ya pasó el corte de las ${CUTOFF_LABEL}: no prometer el cambio de dirección.`;
+      if (late) return `Ya pasó el corte de las ${cutoffLabel}: no prometer el cambio de dirección.`;
       const change = facts.missingInfo.includes("new_address")
         ? "Pedir la dirección nueva y cambiarla"
         : "Cambiar la dirección";
       return cutoff
-        ? `${change} antes del ${showDay(cutoff.slice(0, 10))} a las ${CUTOFF_LABEL}.`
+        ? `${change} antes del ${showDay(cutoff.slice(0, 10))} a las ${cutoffLabel}.`
         : `${change} solo después de confirmar la fecha de entrega.`;
     }
     case "failure":
@@ -101,8 +111,9 @@ function actionFor(facts: Facts, coverage: Coverage, cutoff: string | null, late
 
 export function evaluate(facts: Facts | null, order: Order, now: string): Verdict {
   const today = now.slice(0, 10);
-  const replyByNoon = `hoy antes de las ${CUTOFF_LABEL}`;
-  const beforeNoon = now < `${today} ${CUTOFF_TIME}`;
+  const cutoffLabel = clockLabel(LIMITS.cutoffTime);
+  const replyByNoon = `hoy antes de las ${cutoffLabel}`;
+  const beforeNoon = now < `${today} ${LIMITS.cutoffTime}`;
 
   if (!facts) {
     return {
@@ -120,7 +131,7 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
 
   const deliveryDay = parseDay(order.deliveredAt?.slice(0, 10) ?? null);
   const hasCutoff = facts.type === "cancellation" || facts.type === "address_change";
-  const cutoff = hasCutoff && deliveryDay ? `${deliveryDay} ${CUTOFF_TIME}` : null;
+  const cutoff = hasCutoff && deliveryDay ? `${deliveryDay} ${LIMITS.cutoffTime}` : null;
   const late = cutoff !== null && now > cutoff;
 
   let priority: Priority = "normal";
@@ -132,10 +143,10 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
     priority = "due_today";
     reason = "Sin fecha de entrega: confirmar hoy";
   } else if (cutoff && late) {
-    reason = `El corte de las ${CUTOFF_LABEL} ya pasó`;
+    reason = `El corte de las ${cutoffLabel} ya pasó`;
   } else if (cutoff && deliveryDay === today) {
     priority = "due_today";
-    reason = `El corte es hoy a las ${CUTOFF_LABEL}`;
+    reason = `El corte es hoy a las ${cutoffLabel}`;
   } else if (cutoff) {
     reason = "Todavía hay tiempo antes del corte";
   } else if (facts.type === "praise_or_question") {
@@ -147,13 +158,12 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
 
   const coverage = coverageOf(facts, deliveryDay, today);
   const isRefund = REFUND_TYPES.includes(facts.type);
-  const needsApproval = isRefund && !(order.price !== null && order.price <= APPROVAL_PRICE_LIMIT);
-  const limit = `$${APPROVAL_PRICE_LIMIT.toLocaleString("es-AR")}`;
+  const needsApproval = isRefund && !(order.price !== null && order.price <= LIMITS.approvalPrice);
   const approvalReason = !needsApproval
     ? null
     : order.price === null
       ? "Precio sin confirmar: la devolución necesita aprobación"
-      : `La devolución supera ${limit}`;
+      : `La devolución supera ${formatMoney(LIMITS.approvalPrice)}`;
 
   return {
     priority,

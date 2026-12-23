@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
-import { SAFETY_NOTICE } from "../../lib/domain.ts";
+import { POLICY_TOPICS, SAFETY_NOTICE, policyText } from "../../lib/domain.ts";
 import { sendMessage } from "../actions.ts";
 import type { CustomerView } from "../customer-view.ts";
 import { formatDate, photoUrl } from "../format.ts";
@@ -107,6 +107,14 @@ export function Chat({ caseId, view }: { caseId?: string; view?: CustomerView })
           {SAFETY_NOTICE}
         </p>
       )}
+      <details className="rules">
+        <summary>Cómo trabajamos</summary>
+        <ul>
+          {POLICY_TOPICS.map((topic) => (
+            <li key={topic}>{policyText(topic)}</li>
+          ))}
+        </ul>
+      </details>
       <ol className="messages" aria-live="polite">
         {!view && (
           <li className="bubble bubble-team">

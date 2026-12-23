@@ -21,6 +21,7 @@ const facts = (over: Partial<Facts> = {}): Facts => ({
   photoFindings: null,
   thirdPartyNames: [],
   batch: null,
+  policyTopics: [],
   summary: "Resumen",
   ...over,
 });

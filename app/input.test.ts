@@ -68,6 +68,7 @@ const claim = (over: Partial<Case> = {}): Case => ({
     photoFindings: "FINDINGS-SECRET",
     thirdPartyNames: ["THIRD-SECRET"],
     batch: null,
+    policyTopics: [],
     summary: "SUMMARY-SECRET",
   },
   verdict: {
@@ -118,4 +119,12 @@ test("customerView places the status before later team replies", () => {
   assert.deepEqual(view.messages.map((message) => message.id), ["m1"]);
   assert.deepEqual(view.replies.map((message) => message.id), ["m2"]);
   assert.doesNotMatch(view.status.join(" "), /Te respondemos|dirección nueva/);
+});
+
+test("customerView explains the rule that applies until the team replies", () => {
+  assert.match(customerView(claim()).status.join(" "), /hasta las 12/);
+  const reply = { id: "m2", author: "team" as const, text: "Listo", photo: null, sentAt: "2027-03-10 09:00" };
+  const answered = customerView(claim({ messages: [...claim().messages, reply] }));
+  assert.doesNotMatch(answered.status.join(" "), /hasta las 12 de ese día/);
+  assert.doesNotMatch(customerView(claim({ analysis: "pending" })).status.join(" "), /de ese día/);
 });

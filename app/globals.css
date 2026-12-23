@@ -273,6 +273,20 @@ main {
   border-color: #efd7bd;
 }
 
+.rules {
+  padding: 0.3rem var(--space);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.rules ul {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.2rem;
+}
+
 .composer {
   padding: var(--space);
   background: var(--surface);
