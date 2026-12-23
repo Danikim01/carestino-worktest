@@ -397,3 +397,11 @@ test("an existing database gets web prices unconfirmed and example prices confir
     rmSync(dir, { recursive: true });
   }
 });
+
+test("merging never confirms a declared price with a flag from a case without price", async () => {
+  const older = await make({ price: 90000, priceConfirmed: false });
+  const newer = await make({ price: 90000 });
+  await updateOrder(newer, order({ price: null }));
+  await mergeCases(newer, older);
+  assert.equal((await read(older)).order.priceConfirmed, false);
+});

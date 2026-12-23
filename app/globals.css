@@ -601,6 +601,7 @@ dd {
 }
 
 .choice legend {
+  padding: 0;
   margin-bottom: 0.25rem;
   font-weight: 600;
 }

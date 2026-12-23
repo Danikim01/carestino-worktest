@@ -626,7 +626,7 @@ export async function raiseRisk(caseId: string, role: Role, reason: string, revi
   change(caseId, revision, ({ facts, analysis }, row) => {
     if (facts?.physicalRisk) throw new Error("El caso ya tiene riesgo físico marcado.");
     const next = factsSchema.parse({ type: "unclear", ...BLANK_FACTS, ...facts, physicalRisk: true });
-    writeFacts(row, next, facts ? analysis : analysis === "done" ? "failed" : analysis);
+    writeFacts(row, next, analysis);
     record(row.id, "risk_raised", role, reason.trim());
   });
 }
@@ -664,7 +664,7 @@ export async function mergeCases(
     writeOrder(target.id, {
       product: target.product,
       price: target.price ?? source.price,
-      priceConfirmed: target.price_confirmed === 1 || source.price_confirmed === 1,
+      priceConfirmed: [target, source].some((side) => side.price !== null && side.price_confirmed === 1),
       deliveredAt: target.delivered_at ?? source.delivered_at,
     });
     const sourceFacts = parseFacts(source.facts);
