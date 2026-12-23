@@ -3,17 +3,17 @@
 ## Hito actual
 
 **v0.1 Demo** (v0.1.0)
-Estado: en curso
-Fases: 0 de 3 completas
+Estado: entregado
+Fases: 2 de 3 completas, la 3 parcial
 
 Los techos de tiempo suman los 35 minutos de construcción.
 Si una fase llega a su techo, se recorta desde el final de su lista.
 
 | Fase | Nombre | Planes | Techo | Estado |
 |---|---|---|---|---|
-| 1 | Flujo completo | 4 | 20 min | Planificada |
-| 2 | Benchmark | 1 | 7 min | Sin empezar |
-| 3 | Pulido y ensayo | 1 | 8 min | Sin empezar |
+| 1 | Flujo completo | 4 | 20 min | Completa |
+| 2 | Benchmark | 1 | 7 min | Completa |
+| 3 | Pulido y ensayo | 1 | 8 min | Parcial |
 
 ## Fase 1: Flujo completo
 
@@ -36,7 +36,7 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 **Objetivo:** llegar a la demo sin sorpresas.
 **Depende de:** fases 1 y 2.
 
-- [ ] 03-01: skill verify, interfaz con shadcn/ui, README y quality gate con pstack y Codex
+- [x] 03-01, parcial: revisión adversarial con Codex, arreglos y README. No se hicieron la skill verify, shadcn/ui ni las revisiones de pstack
 
 **Cambios en vivo probables:** otro monto de aprobación, otra hora de corte, una categoría nueva o un filtro en la bandeja.
 

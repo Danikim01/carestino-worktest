@@ -7,14 +7,13 @@ Ver: .paul/PROJECT.md y .paul/SPEC.md (2026-12-23)
 ## Posición actual
 
 Hito: v0.1 Demo
-Fase: 1 de 3 (Flujo completo)
-Plan: 01-01, 01-02 y 01-03 aprobados
-Fases 1 y 2 integradas. Siguiente: prueba del usuario, 03-01 y quality gate con base 7d8c806
-Última actividad: 2026-12-23, inicio de APPLY 01-01
+Fases 1 y 2 completas, fase 3 parcial
+Entregado. De la fase 3 quedaron sin hacer shadcn/ui, la skill verify y las revisiones de pstack
+Última actividad: 2026-12-23, cierre con PR 1 mergeado y README
 
 ```
 PLAN ──▶ APPLY ──▶ UNIFY
-  ✓        ◉        ○
+  ✓        ✓        ○
 ```
 
 ## Bloqueos
@@ -24,5 +23,5 @@ PLAN ──▶ APPLY ──▶ UNIFY
 
 ## Continuidad
 
-Próxima acción: integrar 01-02 y 01-03, y correr el quality gate de la fase.
-Retomar desde: .paul/phases/01-flujo-completo/01-01-PLAN.md
+Próxima acción: ninguna, el ejercicio terminó.
+Retomar desde: README.md

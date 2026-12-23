@@ -25,21 +25,21 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 
 ### Imprescindibles
 
-- [ ] R1: chat en la web con nombre, mensaje, foto opcional y datos opcionales del pedido.
-- [ ] R1b: el cliente puede responder en el mismo chat con lo que falta, y se suma a su caso.
-- [ ] R2: el mensaje se guarda siempre, antes de llamar a la IA.
-- [ ] R3: el cliente ve al instante un acuse con lo que entendimos, el plazo de respuesta y los datos que faltan.
-- [ ] R4: si hay riesgo físico, el cliente ve al instante un aviso fijo que no redacta la IA.
-- [ ] R5: la IA lee texto y foto, y extrae hechos. El código decide prioridad, plazos, garantía y aprobación.
-- [ ] R6: la bandeja ordena los casos y explica el motivo de cada prioridad.
-- [ ] R7: el equipo edita y envía la respuesta, marca la acción hecha y cierra el caso.
-- [ ] R8: una devolución de más de $100.000 no se cierra sin aprobación. Hasta $100.000 inclusive la resuelve el equipo.
-- [ ] R9: los mensajes del mismo cliente por el mismo producto se unen en un caso. En el chat web lo confirma el equipo, para no mostrar el historial de otra persona.
-- [ ] R10: funciona con los 12 mensajes de ejemplo y con mensajes nuevos.
-- [ ] R11: benchmark de esperado contra obtenido, con puntaje.
-- [ ] R12: ninguna respuesta de fondo ni devolución sale sin que una persona la decida, y cada decisión queda registrada.
-- [ ] R14: el cliente entiende las cuatro reglas del negocio: están a la vista, se explican aplicadas a su caso y el chat contesta si pregunta por ellas.
-- [ ] R13: la persona encargada puede aprobar o rechazar una devolución con un motivo.
+- [x] R1: chat en la web con nombre, mensaje, foto opcional y datos opcionales del pedido.
+- [x] R1b: el cliente puede responder en el mismo chat con lo que falta, y se suma a su caso.
+- [x] R2: el mensaje se guarda siempre, antes de llamar a la IA.
+- [x] R3: el cliente ve al instante un acuse con lo que entendimos, el plazo de respuesta y los datos que faltan.
+- [x] R4: si hay riesgo físico, el cliente ve al instante un aviso fijo que no redacta la IA.
+- [x] R5: la IA lee texto y foto, y extrae hechos. El código decide prioridad, plazos, garantía y aprobación.
+- [x] R6: la bandeja ordena los casos y explica el motivo de cada prioridad.
+- [x] R7: el equipo edita y envía la respuesta, marca la acción hecha y cierra el caso.
+- [x] R8: una devolución de más de $100.000 no se cierra sin aprobación. Hasta $100.000 inclusive la resuelve el equipo.
+- [x] R9: los mensajes del mismo cliente por el mismo producto se unen en un caso. En el chat web lo confirma el equipo, para no mostrar el historial de otra persona.
+- [x] R10: funciona con los 12 mensajes de ejemplo y con mensajes nuevos.
+- [x] R11: benchmark de esperado contra obtenido, con puntaje.
+- [x] R12: ninguna respuesta de fondo ni devolución sale sin que una persona la decida, y cada decisión queda registrada.
+- [x] R14: el cliente entiende las cuatro reglas del negocio: están a la vista, se explican aplicadas a su caso y el chat contesta si pregunta por ellas.
+- [x] R13: la persona encargada puede aprobar o rechazar una devolución con un motivo.
 
 ### Fuera de alcance
 
@@ -101,7 +101,7 @@ La demo está lista cuando estos cuatro puntos de la consigna se comprueban en e
 | App | Next.js (App Router) y TypeScript |
 | Datos | SQLite con `node:sqlite`, incluido en Node 22 |
 | IA | `@anthropic-ai/sdk`, modelo `claude-opus-5-6`, salida estructurada con Zod |
-| Interfaz | shadcn/ui con Tailwind, desde la fase 3 |
+| Interfaz | CSS propio, sin librería de componentes |
 | Pruebas | `node --test` |
 
 El spec técnico está en [SPEC.md](SPEC.md).
