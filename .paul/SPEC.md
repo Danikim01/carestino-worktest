@@ -82,6 +82,7 @@ Así se evitan errores de zona horaria.
 | `low` | `praise_or_question` |
 
 Si falla la extracción, el caso queda `due_today` con el motivo "Revisar a mano".
+Si falla al volver a analizar un caso, se conservan los hechos anteriores y la prioridad nunca baja de `due_today`.
 
 ### Orden
 
@@ -129,6 +130,8 @@ El caso se vuelve a analizar con todos sus mensajes.
 `open`, `awaiting_approval`, `resolved`.
 Cerrar exige una respuesta enviada, la acción marcada y, si corresponde, la aprobación.
 El servidor valida estas condiciones, no solo la pantalla.
+Un caso sin clasificar no se puede cerrar: el equipo elige o corrige el tipo a mano y las reglas se recalculan.
+Corregir el tipo o el precio anula una aprobación previa.
 
 ## Errores y validación
 

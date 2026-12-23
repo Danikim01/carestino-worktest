@@ -8,22 +8,22 @@ Ver: .paul/PROJECT.md y .paul/SPEC.md (2026-12-23)
 
 Hito: v0.1 Demo
 Fase: 1 de 3 (Flujo completo)
-Plan: 01-01, 01-02 y 01-03 creados, esperan aprobación
-Última actividad: 2026-12-23, planes de la fase 1
+Plan: 01-01, 01-02 y 01-03 aprobados
+APPLY 01-01 completo (3/3). En curso en paralelo: 01-02 y 01-03. Quality gate al integrar
+Última actividad: 2026-12-23, inicio de APPLY 01-01
 
 ```
 PLAN ──▶ APPLY ──▶ UNIFY
-  ✓        ○        ○
+  ✓        ◉        ○
 ```
 
 ## Bloqueos
 
 | Bloqueo | Impacto | Resolución |
 |---|---|---|
-| Falta cargar la API key | No se puede verificar 01-02 | La carga el usuario |
-| No hay remote de GitHub | No se puede subir | El usuario indica el repositorio |
+| No hay remote de GitHub | No se puede subir | Crear el repositorio al final, con permiso del usuario |
 
 ## Continuidad
 
-Próxima acción: aprobar los planes y correr `/paul:apply` con 01-01.
+Próxima acción: integrar 01-02 y 01-03, y correr el quality gate de la fase.
 Retomar desde: .paul/phases/01-flujo-completo/01-01-PLAN.md
