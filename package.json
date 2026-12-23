@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"lib/**/*.test.ts\""
+    "test": "node --test \"lib/**/*.test.ts\" \"app/**/*.test.ts\""
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
