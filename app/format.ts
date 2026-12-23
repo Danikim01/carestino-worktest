@@ -5,3 +5,9 @@ export function formatDate(value: string): string {
 }
 
 export const photoUrl = (photo: string) => `/fotos/${encodeURIComponent(photo.split("/").pop() ?? "")}`;
+
+export const STATUS_LABELS = {
+  open: "Abierto",
+  awaiting_approval: "Esperando aprobación",
+  resolved: "Resuelto",
+} as const;
