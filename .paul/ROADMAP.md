@@ -29,7 +29,7 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 **Objetivo:** ver los casos de ejemplo con esperado, obtenido y puntaje.
 **Depende de:** 01-02.
 
-- [ ] 02-01: `golden.json`, comparación, pantalla y ajuste del prompt
+- [ ] 02-01: reglas explicadas al cliente, 12 casos de reglas y pantalla de benchmark
 
 ## Fase 3: Pulido y ensayo
 

@@ -38,6 +38,7 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 - [ ] R10: funciona con los 12 mensajes de ejemplo y con mensajes nuevos.
 - [ ] R11: benchmark de esperado contra obtenido, con puntaje.
 - [ ] R12: ninguna respuesta de fondo ni devolución sale sin que una persona la decida, y cada decisión queda registrada.
+- [ ] R14: el cliente entiende las cuatro reglas del negocio: están a la vista, se explican aplicadas a su caso y el chat contesta si pregunta por ellas.
 - [ ] R13: la persona encargada puede aprobar o rechazar una devolución con un motivo.
 
 ### Fuera de alcance
@@ -85,7 +86,8 @@ La demo está lista cuando estos cuatro puntos de la consigna se comprueban en e
 
 | Métrica | Objetivo |
 |---|---|
-| Benchmark | 11 de 11 casos correctos (12 mensajes, con R-01 y R-07 unidos) |
+| Benchmark de ejemplos | 11 de 11 casos correctos (12 mensajes, con R-01 y R-07 unidos) |
+| Benchmark de reglas | 12 de 12 casos correctos |
 | Riesgo físico detectado | R-04 y R-12, sin excepción |
 | Mensaje nuevo en vivo | Recorre todo el flujo sin tocar código |
 | Falla de la IA | El mensaje queda guardado y visible como "Revisar a mano" |

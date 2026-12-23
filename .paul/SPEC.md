@@ -31,6 +31,24 @@ Así no puede prometer algo que el equipo no aprobó.
 Lo que el cliente escribe en `/caso/[id]` se suma a ese caso por su id, sin depender del nombre ni del producto.
 Un mensaje nuevo en un caso resuelto lo vuelve a abrir.
 
+### Las reglas, explicadas al cliente
+
+Las cuatro reglas tienen un texto fijo en `lib/domain.ts`, que usan el chat, los borradores y la pantalla.
+Los números salen de las constantes de `lib/rules.ts`, así que un cambio en vivo actualiza también lo que lee el cliente.
+
+| Tema | Texto para el cliente |
+|---|---|
+| `shipping_cutoff` | Los envíos del día salen a las 14. Podés cambiar la dirección o cancelar hasta las 12 de ese día. |
+| `replacement` | Si falta algo, o el producto llegó equivocado o dañado, lo reponemos sin cargo si nos avisás dentro de los 10 días de la entrega. |
+| `warranty` | Las fallas tienen garantía por 1 año desde la compra. |
+| `refund_approval` | Las devoluciones de más de $100.000 las tiene que aprobar la persona encargada. |
+
+- **Siempre visibles:** el chat tiene un bloque plegable "Cómo trabajamos" con las cuatro.
+- **Aplicadas al caso:** el acuse muestra la regla que corresponde y qué implica. Por ejemplo: "Tu entrega es hoy, así que estás a tiempo hasta las 12".
+- **Si pregunta por una regla:** la IA marca el tema en `policyTopics` y el chat contesta al instante con el texto fijo.
+
+El chat explica la regla y las fechas, pero no confirma una reposición ni una devolución: eso lo decide una persona.
+
 ### Prueba por consola
 
 `npm run try -- "mensaje" [foto]` muestra hechos, reglas y borrador sin abrir la web ni guardar nada.
@@ -62,6 +80,7 @@ Sirve para ajustar el prompt rápido.
 | `photoFindings` | texto o nulo |
 | `thirdPartyNames` | nombres de otras personas que aparecen en la foto |
 | `batch` | lote mencionado o nulo |
+| `policyTopics` | reglas por las que el cliente pregunta: `shipping_cutoff`, `replacement`, `warranty`, `refund_approval` |
 | `summary` | una oración para el equipo |
 
 La IA no inventa datos: lo que no está, va nulo.
@@ -185,5 +204,25 @@ La posición en la bandeja se compara aparte.
 | 9 | R-08 | `wrong_damaged_or_missing` | `normal` | no | - |
 | 10 | R-10 | `failure` | `normal` | no | - |
 | 11 | R-11 | `praise_or_question` | `low` | no | - |
+
+### Casos de reglas
+
+Prueban cada regla en su borde exacto.
+Cada caso trae su propia hora, y además compara la cobertura y los temas preguntados cuando figuran en la tabla.
+
+| Caso | Situación | `type` | Prioridad | Aprobación | Cobertura o tema |
+|---|---|---|---|---|---|
+| C-01 | Cancela a las 9:00, entrega hoy, $90.000 | `cancellation` | `due_today` | no | - |
+| C-02 | Cancela a las 12:30, entrega hoy, $150.000 | `cancellation` | `normal` | sí | corte vencido |
+| C-03 | Pasa la dirección nueva, entrega mañana | `address_change` | `normal` | no | - |
+| C-04 | Falta una pieza, entregado hace 10 días | `wrong_damaged_or_missing` | `normal` | no | `covered` |
+| C-05 | Producto equivocado, entregado hace 11 días | `wrong_damaged_or_missing` | `normal` | no | `expired` |
+| C-06 | Falla sin riesgo, último día de garantía | `failure` | `normal` | no | `covered` |
+| C-07 | Falla sin riesgo, garantía vencida ayer | `failure` | `normal` | no | `expired` |
+| C-08 | Devolución de $100.000 justos | `return` | `normal` | no | - |
+| C-09 | Devolución de $100.001 | `return` | `normal` | sí | - |
+| C-10 | Pregunta hasta qué hora puede cancelar | `praise_or_question` | `low` | no | `shipping_cutoff` |
+| C-11 | Pregunta cuánto dura la garantía | `praise_or_question` | `low` | no | `warranty` |
+| C-12 | Falla peligrosa con garantía vencida | `failure` | `risk` | no | `expired` |
 
 El prompt se ajusta mirando estos casos, así que el puntaje detecta regresiones y no mide aciertos sobre mensajes nuevos.
