@@ -33,6 +33,7 @@ beforeEach(resetAll);
 const order = (over: Partial<Order> = {}): Order => ({
   product: "Cochecito",
   price: 150000,
+  priceConfirmed: true,
   deliveredAt: "2027-03-10 16:00",
   ...over,
 });
@@ -108,9 +109,8 @@ test("a new message resets analysis and draft, and reopens a resolved case", asy
   const reopened = await add({ caseId: id });
   assert.equal(reopened.status, "open");
   assert.equal(reopened.analysis, "pending");
-  assert.equal(reopened.actionDone, false);
-  assert.equal(reopened.refundDecision.status, "pending");
-  assert.equal(reopened.shipmentStopped, false);
+  assert.equal(reopened.actionDone, true);
+  assert.equal(reopened.shipmentStopped, true);
   assert.equal(reopened.draft, null);
   assert.equal(reopened.draftWarning, null);
 });
@@ -123,9 +123,9 @@ test("a repeated messageId is ignored", async () => {
   assert.equal((await listCases()).length, 1);
 });
 
-test("order fields fill in missing data without erasing or replacing known data", async () => {
-  const first = await add({ order: order({ price: null }) });
-  const filled = await add({ caseId: first.id, order: order({ price: 5000, deliveredAt: null }) });
+test("example messages fill in missing data, follow-ups never touch the order", async () => {
+  const first = await add({ messageId: "R-05", autoGroup: true, order: order({ price: null }) });
+  const filled = await add({ autoGroup: true, order: order({ price: 5000, deliveredAt: null }) });
   assert.deepEqual(filled.order, order({ price: 5000 }));
   const kept = await add({ caseId: first.id, order: { product: null, price: 1, deliveredAt: null } });
   assert.deepEqual(kept.order, order({ price: 5000 }));
@@ -175,7 +175,7 @@ test("setType creates minimal facts, clears the draft and keeps existing facts",
   const { id } = await add();
   await saveFacts(id, null);
   await saveDraft(id, "Borrador", null);
-  await setType(id, "return");
+  await setType(id, "return", "agent", false);
   const typed = await read(id);
   assert.equal(typed.analysis, "done");
   assert.equal(typed.draft, null);
@@ -214,7 +214,11 @@ test("an unclassified case cannot close", async () => {
 test("a reply before the latest customer message does not count", async () => {
   const id = await readyToClose({ price: 1000 });
   await add({ caseId: id });
-  assert.deepEqual(await closeCase(id), { ok: false, missing: ["Responder el último mensaje"] });
+  await saveFacts(id, facts());
+  assert.deepEqual(await closeCase(id), {
+    ok: false,
+    missing: ["Responder el último mensaje"],
+  });
 });
 
 test("sendReply rejects blank text", async () => {
@@ -283,8 +287,6 @@ test("approval is void after a type, price or relevant fact change", async () =>
 
   await approved();
   await saveFacts(id, facts({ summary: "Otro" }));
-  await updateOrder(id, order({ deliveredAt: null }));
-  assert.equal((await read(id)).refundDecision.status, "approved");
   await setActionDone(id, true);
   await setType(id, "return");
   await isVoid();
@@ -378,13 +380,14 @@ test("a dismissed risk needs a reason, survives a failed analysis and marks olde
 });
 
 test("a risk cannot be dismissed over a message that was not read yet", async () => {
-  const { id, messages } = await add();
+  const { id } = await add();
   await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
+  const { revision } = await read(id);
   await add({ caseId: id, text: "Se soltó la rueda" });
   await assert.rejects(dismissRisk(id, "agent", "Adorno"), /leyendo/);
   await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
-  await assert.rejects(dismissRisk(id, "agent", "Adorno", messages[0].id), /mensaje nuevo/);
-  await dismissRisk(id, "agent", "Adorno", (await read(id)).messages.at(-1)!.id);
+  await assert.rejects(dismissRisk(id, "agent", "Adorno", revision), /cambió/);
+  await dismissRisk(id, "agent", "Adorno", (await read(id)).revision);
   assert.equal((await read(id)).facts?.physicalRisk, false);
 });
 
@@ -394,7 +397,7 @@ test("web messages never join another case, the team sees the duplicate and merg
   const newer = await add({ customer: "nora quiroga", text: "Segundo" });
   assert.notEqual(newer.id, older.id);
   assert.equal(newer.messages.length, 1);
-  assert.deepEqual(newer.duplicateOf, { id: older.id, ref: older.ref });
+  assert.deepEqual(newer.duplicateOf, { id: older.id, ref: older.ref, revision: (await read(older.id)).revision });
   assert.equal((await read(older.id)).duplicateOf, null);
   await saveFacts(newer.id, facts({ type: "failure", physicalRisk: true }));
   await add({ caseId: older.id, text: "Tercero" });

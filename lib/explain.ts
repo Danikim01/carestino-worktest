@@ -4,13 +4,20 @@ import { LIMITS, clockLabel, parseDay, showDay } from "./rules.ts";
 
 type Section = [PolicyTopic, string[]];
 
-function cutoffLines(type: Facts["type"], order: Order, now: string): string[] {
+function cutoffLines(type: Facts["type"], order: Order, shipment: Verdict["shipment"], now: string): string[] {
   const day = parseDay(order.deliveredAt?.slice(0, 10) ?? null);
-  if (!day) return ["¿Qué día está programada la entrega? Lo necesitamos para ver si estás a tiempo."];
+  if (!day || shipment === "unknown") return ["¿Qué día está programada la entrega? Lo necesitamos para ver si estás a tiempo."];
   const today = day === now.slice(0, 10);
   const hour = clockLabel(LIMITS.cutoffTime);
   const request = type === "cancellation" ? "La cancelación la" : "El cambio de dirección lo";
-  if (now > `${day} ${LIMITS.cutoffTime}`) {
+  if (shipment === "delivered") {
+    const action = type === "cancellation" ? "cancelar" : "cambiar la dirección";
+    return [
+      `Tu entrega estaba programada para ${today ? "hoy, más temprano" : `el ${showDay(day)}`}, así que ya no se puede ${action}.`,
+      "Una persona del equipo va a ver cómo seguir.",
+    ];
+  }
+  if (shipment === "late") {
     return [
       `Tu entrega ${today ? "es hoy" : `era el ${showDay(day)}`} y el corte de las ${hour} de ese día ya pasó.`,
       "Una persona del equipo va a ver si todavía se puede hacer algo, pero no lo podemos asegurar.",
@@ -43,7 +50,9 @@ function warrantyLines({ status, until, estimated }: Verdict["coverage"]): strin
   return [when, "Una persona del equipo va a revisar la falla antes de definir cómo seguir."];
 }
 
-function refundLines(price: number | null, needsApproval: boolean): string[] {
+function refundLines({ price, priceConfirmed }: Order, needsApproval: boolean): string[] {
+  if (price !== null && priceConfirmed === false)
+    return ["El equipo tiene que verificar el precio del pedido antes de definir la devolución."];
   if (price === null) return ["No tenemos el precio del pedido, así que el equipo lo tiene que verificar antes."];
   return needsApproval
     ? ["Tu pedido supera ese monto, así que la devolución la tiene que aprobar la persona encargada."]
@@ -51,11 +60,11 @@ function refundLines(price: number | null, needsApproval: boolean): string[] {
 }
 
 function caseSections(facts: Facts, order: Order, verdict: Verdict, now: string): Section[] {
-  const refund: Section = ["refund_approval", refundLines(order.price, verdict.needsApproval)];
+  const refund: Section = ["refund_approval", refundLines(order, verdict.needsApproval)];
   switch (facts.type) {
     case "cancellation":
     case "address_change": {
-      const cutoff: Section = ["shipping_cutoff", cutoffLines(facts.type, order, now)];
+      const cutoff: Section = ["shipping_cutoff", cutoffLines(facts.type, order, verdict.shipment, now)];
       return verdict.needsApproval ? [cutoff, refund] : [cutoff];
     }
     case "return":

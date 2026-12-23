@@ -54,7 +54,14 @@ export const factsSchema = z.object({
 
 export type Facts = z.infer<typeof factsSchema>;
 
-export type Order = { product: string | null; price: number | null; deliveredAt: string | null };
+export type Order = {
+  product: string | null;
+  price: number | null;
+  priceConfirmed?: boolean;
+  deliveredAt: string | null;
+};
+
+export type Shipment = "in_time" | "late" | "delivered" | "unknown";
 
 export type Priority = "risk" | "due_today" | "normal" | "low";
 
@@ -71,6 +78,7 @@ export type Verdict = {
   dueAt: string | null;
   coverage: Coverage;
   action: string;
+  shipment: Shipment | null;
   isRefund: boolean;
   needsApproval: boolean;
   approvalReason: string | null;

@@ -9,7 +9,15 @@ import { STATUS_LABELS, formatDate, photoUrl } from "../../format.ts";
 import { readRole } from "../../role.ts";
 import { PriorityBadge } from "../priority-badge.tsx";
 import { History } from "./history.tsx";
-import { CaseDataForm, CloseForm, MergeButton, RefundForm, ReplyForm, RiskForm } from "./panel.tsx";
+import {
+  CaseDataForm,
+  CloseForm,
+  MergeButton,
+  ReanalyzeButton,
+  RefundForm,
+  ReplyForm,
+  RiskForm,
+} from "./panel.tsx";
 
 const APPROVAL_LABELS = { pending: "Pendiente", approved: "Aprobada", rejected: "Rechazada" } as const;
 
@@ -50,7 +58,7 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
   const found = await getCase(requested);
   if (!found) notFound();
   if (found.id !== requested) redirect(`/equipo/${found.id}`);
-  const { id, verdict, facts, analysis, status, refundDecision, duplicateOf } = found;
+  const { id, revision, order, verdict, facts, analysis, status, refundDecision, duplicateOf } = found;
   const isManager = (await readRole()) === "manager";
   const refundBlocked =
     !verdict.needsApproval || refundDecision.status === "approved"
@@ -80,11 +88,21 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
             Posible repetido de <Link href={`/equipo/${duplicateOf.id}`}>{duplicateOf.ref}</Link>: coinciden el nombre
             y el producto.
           </p>
-          <MergeButton caseId={id} caseRef={found.ref} targetId={duplicateOf.id} targetRef={duplicateOf.ref} />
+          <MergeButton
+            caseId={id}
+            revision={revision}
+            caseRef={found.ref}
+            targetId={duplicateOf.id}
+            targetRef={duplicateOf.ref}
+            targetRevision={duplicateOf.revision}
+          />
         </div>
       )}
       {analysis === "failed" && (
-        <p className="warning">No pudimos analizar el mensaje. Leelo y elegí el tipo a mano.</p>
+        <div className="warning duplicate">
+          <p>No pudimos analizar el mensaje. Leelo y elegí el tipo a mano.</p>
+          {!resolved && <ReanalyzeButton caseId={id} revision={revision} />}
+        </div>
       )}
       {analysis === "pending" && <p className="warning">El análisis todavía está pendiente.</p>}
       {found.draftWarning && <p className="warning">{found.draftWarning}</p>}
@@ -144,11 +162,13 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
             <p className="ok">Caso resuelto. Si el cliente vuelve a escribir, se reabre.</p>
           ) : (
             <>
-              <ReplyForm key={`reply-${id}`} caseId={id} draft={found.draft} />
+              <ReplyForm key={`reply-${id}`} caseId={id} revision={revision} draft={found.draft} />
               {verdict.needsApproval && (
                 <RefundForm
                   key={`refund-${id}`}
                   caseId={id}
+                  revision={revision}
+                  declaredPrice={order.priceConfirmed === false ? order.price : null}
                   decision={refundDecision}
                   approvalReason={verdict.approvalReason}
                   refundDone={found.actionDone}
@@ -158,18 +178,27 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
               )}
               <CloseForm
                 caseId={id}
-                showShipment={facts?.type === "cancellation"}
+                revision={revision}
+                showShipment={facts?.type === "cancellation" && (verdict.shipment !== "delivered" || found.shipmentStopped)}
                 shipmentStopped={found.shipmentStopped}
                 actionDone={found.actionDone}
                 isRefund={verdict.isRefund}
                 refundBlocked={refundBlocked}
               />
-              {facts?.physicalRisk && <RiskForm
-                  key={`risk-${id}`}
-                  caseId={id}
-                  seenMessageId={found.messages.findLast((message) => message.author === "customer")?.id ?? ""}
-                />}
-              <CaseDataForm key={`data-${id}`} caseId={id} type={facts?.type ?? ""} order={found.order} />
+              <RiskForm
+                key={`risk-${id}-${facts?.physicalRisk ?? false}`}
+                caseId={id}
+                revision={revision}
+                raised={facts?.physicalRisk ?? false}
+              />
+              <CaseDataForm
+                key={`data-${id}`}
+                caseId={id}
+                revision={revision}
+                type={facts?.type ?? ""}
+                order={order}
+                askRisk={analysis !== "done" && !facts?.physicalRisk}
+              />
             </>
           )}
         </div>

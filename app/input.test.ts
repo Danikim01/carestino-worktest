@@ -55,6 +55,8 @@ test("dates and photo urls", () => {
 const claim = (over: Partial<Case> = {}): Case => ({
   id: "id",
   ref: "REF-SECRET",
+  revision: 0,
+  riskReviews: { m1: "REVIEW-SECRET" },
   customer: "Ana Pérez",
   order: { product: "Cochecito", price: 987654, deliveredAt: null },
   messages: [{ id: "m1", author: "customer", text: "Hola", photo: null, sentAt: "2027-03-10 09:00" }],
@@ -77,6 +79,7 @@ const claim = (over: Partial<Case> = {}): Case => ({
     dueAt: null,
     coverage: { status: "not_applicable", until: null, estimated: false, detail: "COVERAGE-SECRET" },
     action: "ACTION-SECRET",
+    shipment: null,
     isRefund: false,
     needsApproval: true,
     approvalReason: "APPROVAL-SECRET",

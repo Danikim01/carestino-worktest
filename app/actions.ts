@@ -6,29 +6,31 @@ import { after } from "next/server";
 import { z } from "zod";
 import { factsSchema } from "../lib/domain.ts";
 import {
+  THIRD_PARTY_ERROR,
   approve,
   closeCase,
+  confirmPrice,
   dismissRisk,
   getCase,
   mergeCases,
+  raiseRisk,
   reject,
   requestApproval,
-  resetAll,
-  saveDraft,
+  restartAnalysis,
+  saveCase,
   sendReply,
   setActionDone,
   setShipmentStopped,
-  setType,
-  updateOrder,
 } from "../lib/db.ts";
-import { analyze, draftForCase, loadExamples, submitMessage } from "../lib/pipeline.ts";
+import { analyze, draftForCase, emptyInbox as removeAll, loadExamples, submitMessage } from "../lib/pipeline.ts";
 import { parseMessage, parseOrder, readPhoto, reasonSchema, replySchema } from "./input.ts";
 import { readRole, roleSchema } from "./role.ts";
 
-export type Result = { ok: true } | { ok: false; error: string };
+export type Result = { ok: true } | { ok: false; error: string; missing?: string[]; confirmNames?: boolean };
 
 const fail = (error: string) => ({ ok: false as const, error });
 const idSchema = z.uuid();
+const revisionSchema = z.number().int().nonnegative();
 const MANAGER_ONLY = "Solo la persona encargada puede aprobar o rechazar devoluciones.";
 const SAVE_FAILED = "No pudimos guardar el cambio. Probá de nuevo.";
 
@@ -70,18 +72,22 @@ export async function sendMessage(form: FormData): Promise<{ ok: true; caseId: s
 
 const refreshTeam = () => revalidatePath("/", "layout");
 
-async function onOpenCase(caseId: unknown, work: (id: string) => Promise<Result | void>): Promise<Result> {
+async function onCase(
+  caseId: unknown,
+  revision: unknown,
+  work: (id: string, revision: number) => Promise<Result | void>,
+): Promise<Result> {
   const id = idSchema.safeParse(caseId);
-  const found = id.success ? await getCase(id.data) : null;
-  if (!found) return fail("No encontramos el caso.");
-  if (found.status === "resolved") return fail("El caso ya está resuelto.");
+  const seen = revisionSchema.safeParse(revision);
+  if (!id.success || !(await getCase(id.data))) return fail("No encontramos el caso.");
+  if (!seen.success) return fail(SAVE_FAILED);
   try {
-    const result = await work(found.id);
-    refreshTeam();
-    return result ?? { ok: true };
+    return (await work(id.data, seen.data)) ?? { ok: true };
   } catch (error) {
     console.error(error);
     return fail(messageOf(error));
+  } finally {
+    refreshTeam();
   }
 }
 
@@ -90,89 +96,117 @@ export async function changeRole(role: string): Promise<void> {
   (await cookies()).set("role", parsed, { httpOnly: true, sameSite: "lax", path: "/" });
 }
 
-export async function saveCaseData(caseId: string, form: FormData): Promise<Result> {
+export async function saveCaseData(caseId: string, revision: number, form: FormData): Promise<Result> {
   const rawType = form.get("type");
   const type = factsSchema.shape.type.safeParse(rawType);
   if (rawType && !type.success) return fail("Elegí un tipo de la lista.");
   const order = parseOrder(form);
   if (!order.success) return fail(order.error.issues[0].message);
-  return onOpenCase(caseId, async (id) => {
-    const current = (await getCase(id))!;
-    const typeChanged = type.success && type.data !== current.facts?.type;
-    const orderChanged = (["product", "price", "deliveredAt"] as const).some(
-      (key) => order.data[key] !== current.order[key],
-    );
-    if (!typeChanged && !orderChanged) return;
-    const role = await readRole();
-    if (typeChanged) await setType(id, type.data, role);
-    if (orderChanged) await updateOrder(id, order.data, role);
-    await saveDraft(id, null, null);
-    after(() => draftForCase(id));
+  const answer = form.get("risk");
+  const risk = answer === "yes" ? true : answer === "no" ? false : undefined;
+  return onCase(caseId, revision, async (id, seen) => {
+    const input = { type: type.success ? type.data : undefined, risk, order: order.data };
+    if (await saveCase(id, input, await readRole(), seen)) after(() => draftForCase(id));
   });
 }
 
-export async function reply(caseId: string, text: string): Promise<Result> {
+export async function reply(caseId: string, revision: number, text: string, namesConfirmed = false): Promise<Result> {
   const parsed = replySchema.safeParse(text);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
-  return onOpenCase(caseId, async (id) => sendReply(id, parsed.data, await readRole()));
+  return onCase(caseId, revision, async (id, seen) => {
+    try {
+      await sendReply(id, parsed.data, await readRole(), { revision: seen, namesConfirmed: namesConfirmed === true });
+    } catch (error) {
+      if (error instanceof Error && error.message === THIRD_PARTY_ERROR)
+        return { ok: false, error: THIRD_PARTY_ERROR, confirmNames: true };
+      throw error;
+    }
+  });
 }
 
-export async function regenerateDraft(caseId: string): Promise<Result> {
-  return onOpenCase(caseId, (id) => draftForCase(id));
+export async function regenerateDraft(caseId: string, revision: number): Promise<Result> {
+  return onCase(caseId, revision, (id) => draftForCase(id));
 }
 
-export async function markAction(caseId: string, done: boolean): Promise<Result> {
+export async function reanalyze(caseId: string, revision: number): Promise<Result> {
+  return onCase(caseId, revision, async (id, seen) => {
+    await restartAnalysis(id, seen);
+    await analyze(id);
+    after(() => draftForCase(id));
+  });
+}
+
+export async function markAction(caseId: string, revision: number, done: boolean): Promise<Result> {
   const parsed = z.boolean().safeParse(done);
   if (!parsed.success) return fail(SAVE_FAILED);
-  return onOpenCase(caseId, async (id) => setActionDone(id, parsed.data, await readRole()));
+  return onCase(caseId, revision, async (id, seen) => setActionDone(id, parsed.data, await readRole(), seen));
 }
 
-export async function markShipment(caseId: string, stopped: boolean): Promise<Result> {
+export async function markShipment(caseId: string, revision: number, stopped: boolean): Promise<Result> {
   const parsed = z.boolean().safeParse(stopped);
   if (!parsed.success) return fail(SAVE_FAILED);
-  return onOpenCase(caseId, async (id) => setShipmentStopped(id, parsed.data, await readRole()));
+  return onCase(caseId, revision, async (id, seen) => setShipmentStopped(id, parsed.data, await readRole(), seen));
 }
 
-export async function approveRefund(caseId: string): Promise<Result> {
-  const role = await readRole();
-  if (role !== "manager") return fail(MANAGER_ONLY);
-  return onOpenCase(caseId, async (id) => {
-    await approve(id, role);
+export async function confirmCasePrice(caseId: string, revision: number): Promise<Result> {
+  return onCase(caseId, revision, async (id, seen) => {
+    await confirmPrice(id, await readRole(), seen);
     after(() => draftForCase(id));
   });
 }
 
-export async function rejectRefund(caseId: string, reason: string): Promise<Result> {
+export async function approveRefund(caseId: string, revision: number): Promise<Result> {
+  const role = await readRole();
+  if (role !== "manager") return fail(MANAGER_ONLY);
+  return onCase(caseId, revision, async (id, seen) => {
+    await approve(id, role, seen);
+    after(() => draftForCase(id));
+  });
+}
+
+export async function rejectRefund(caseId: string, revision: number, reason: string): Promise<Result> {
   const role = await readRole();
   if (role !== "manager") return fail(MANAGER_ONLY);
   const parsed = reasonSchema.safeParse(reason);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
-  return onOpenCase(caseId, async (id) => {
-    await reject(id, role, parsed.data);
+  return onCase(caseId, revision, async (id, seen) => {
+    await reject(id, role, parsed.data, seen);
     after(() => draftForCase(id));
   });
 }
 
-export async function requestRefundApproval(caseId: string): Promise<Result> {
-  return onOpenCase(caseId, async (id) => requestApproval(id, await readRole()));
+export async function requestRefundApproval(caseId: string, revision: number): Promise<Result> {
+  return onCase(caseId, revision, async (id, seen) => requestApproval(id, await readRole(), seen));
 }
 
-export async function dismissCaseRisk(caseId: string, reason: string, seenMessageId: string): Promise<Result> {
-  const seen = z.string().min(1).max(100).safeParse(seenMessageId);
-  if (!seen.success) return fail(SAVE_FAILED);
+async function changeRisk(change: typeof dismissRisk, caseId: string, revision: number, reason: string) {
   const parsed = reasonSchema.safeParse(reason);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
-  return onOpenCase(caseId, async (id) => {
-    await dismissRisk(id, await readRole(), parsed.data, seen.data);
+  return onCase(caseId, revision, async (id, seen) => {
+    await change(id, await readRole(), parsed.data, seen);
     after(() => draftForCase(id));
   });
 }
 
-export async function mergeDuplicate(sourceId: string, targetId: string): Promise<Result> {
+export async function dismissCaseRisk(caseId: string, revision: number, reason: string): Promise<Result> {
+  return changeRisk(dismissRisk, caseId, revision, reason);
+}
+
+export async function raiseCaseRisk(caseId: string, revision: number, reason: string): Promise<Result> {
+  return changeRisk(raiseRisk, caseId, revision, reason);
+}
+
+export async function mergeDuplicate(
+  sourceId: string,
+  targetId: string,
+  seenSource: number,
+  seenTarget: number,
+): Promise<Result> {
   const target = idSchema.safeParse(targetId);
-  if (!target.success) return fail("No encontramos el caso.");
-  return onOpenCase(sourceId, async () => {
-    await mergeCases(idSchema.parse(sourceId), target.data, await readRole());
+  const targetRevision = revisionSchema.safeParse(seenTarget);
+  if (!target.success || !targetRevision.success) return fail("No encontramos el caso.");
+  return onCase(sourceId, seenSource, async (id, seen) => {
+    await mergeCases(id, target.data, await readRole(), { source: seen, target: targetRevision.data });
     after(async () => {
       await analyze(target.data);
       await draftForCase(target.data);
@@ -180,12 +214,11 @@ export async function mergeDuplicate(sourceId: string, targetId: string): Promis
   });
 }
 
-export async function close(caseId: string): Promise<{ ok: true } | { ok: false; error: string; missing?: string[] }> {
-  const id = idSchema.safeParse(caseId);
-  if (!id.success || !(await getCase(id.data))) return fail("No encontramos el caso.");
-  const result = await closeCase(id.data, await readRole());
-  refreshTeam();
-  return result.ok ? result : { ...result, error: "Todavía no se puede cerrar." };
+export async function close(caseId: string, revision: number): Promise<Result> {
+  return onCase(caseId, revision, async (id, seen) => {
+    const result = await closeCase(id, await readRole(), seen);
+    if (!result.ok) return { ...result, error: "Todavía no se puede cerrar." };
+  });
 }
 
 export async function loadAllExamples(): Promise<Result> {
@@ -201,7 +234,7 @@ export async function loadAllExamples(): Promise<Result> {
 }
 
 export async function emptyInbox(): Promise<Result> {
-  await resetAll();
+  await removeAll();
   refreshTeam();
   return { ok: true };
 }

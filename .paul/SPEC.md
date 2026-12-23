@@ -125,7 +125,17 @@ Un corte que ya pasó no cuenta como vencimiento para ordenar.
 - Hay devolución si el tipo es `cancellation`, `double_charge` o `return`.
 - Precio mayor a 100000: requiere aprobación. Exactamente 100000 no la requiere.
 - Precio desconocido: requiere aprobación hasta confirmarlo.
+- Precio escrito por el cliente: queda "declarado por el cliente, sin confirmar" y requiere aprobación como uno desconocido.
+- El equipo lo confirma con una acción explícita, que queda en el historial, o al corregirlo a mano.
+- Los precios de los ejemplos del CSV están confirmados.
+- Con el precio sin confirmar, el cliente lee que el equipo lo tiene que verificar.
 - La aprobación bloquea el cierre, no la acción de frenar el envío ni la respuesta.
+
+### Estado del envío
+
+En cambios de dirección y cancelaciones el veredicto dice si se está a tiempo, fuera del corte, con la entrega ya pasada o sin fecha conocida.
+La entrega ya pasó cuando su fecha y hora no son posteriores a ahora, y entonces no se puede cancelar ni cambiar la dirección.
+"Envío frenado" solo se exige para cerrar cuando se está a tiempo.
 
 ### Agrupación
 
@@ -135,8 +145,12 @@ Sin producto no se agrupa.
 - **Carga de ejemplos:** se unen solos, porque los datos vienen de Carestino.
 - **Chat web:** nunca se unen solos. El nombre lo escribe cualquiera, y unirlos mostraría el historial de otra persona. El caso nuevo aparece como "Posible repetido" y el equipo decide si lo une.
 - **Mismo enlace:** lo que se escribe en `/caso/[id]` se suma a ese caso.
+- Los datos del pedido que lleguen en un mensaje posterior se ignoran.
 
 Al unir, los mensajes pasan al caso más antiguo, se vuelve a analizar y queda en el historial.
+Dentro de la misma operación se vuelve a comprobar que coincidan el nombre y el producto.
+Si los dos casos tienen precios o fechas de entrega distintos, no se unen hasta que el equipo corrija los datos.
+Unir siempre anula la decisión y las marcas.
 El enlace del caso unido lleva al caso que lo recibió.
 
 ## Borrador
@@ -159,7 +173,20 @@ Después de una decisión o de unir casos hace falta una respuesta nueva.
 La persona encargada puede cambiar su decisión hasta que la devolución figure como hecha.
 El servidor valida estas condiciones, no solo la pantalla.
 Un caso sin clasificar no se puede cerrar: el equipo elige o corrige el tipo a mano y las reglas se recalculan.
-Corregir el tipo o el precio anula una aprobación previa.
+La decisión sobre la devolución y las marcas de acción se anulan con un mensaje nuevo del cliente, un cambio de tipo, precio, producto o fecha de entrega, un cambio o descarte del riesgo, una unión o una reapertura.
+Hay una excepción: si la devolución ya figura como hecha, un mensaje nuevo conserva la decisión y la marca, para que nadie devuelva dos veces.
+"Envío frenado" es un hecho físico y solo se borra al reabrir un caso resuelto.
+Corregir el tipo obliga además a responder de nuevo.
+La aprobación registra el monto y el producto que se revisaron.
+No se puede cerrar mientras se lee el último mensaje ni con el análisis fallido sin clasificar a mano.
+Ningún cambio del equipo ni de la IA entra en un caso resuelto, salvo un mensaje nuevo del cliente, que lo reabre.
+
+### Cambios a la vez
+
+Cada caso tiene un número de versión que sube con cada cambio importante.
+Las acciones del equipo mandan la versión que la persona estaba viendo, y si quedó vieja se rechazan con "El caso cambió mientras lo mirabas. Revisalo y probá de nuevo." sin perder lo escrito.
+La extracción y el borrador llevan la versión que leyeron, así que un resultado viejo no pisa lo que hizo una persona.
+Un análisis pendiente por más de 90 segundos se toma como fallido, y "Volver a analizar" lo intenta de nuevo.
 
 ## Control humano
 
@@ -169,12 +196,17 @@ La IA propone y una persona decide.
 |---|---|
 | Acuse, datos que faltan y aviso de seguridad | Automático, con textos fijos |
 | Tipo de reclamo | La IA propone, el equipo puede corregirlo |
-| Riesgo físico | La IA lo marca, el equipo puede descartarlo con un motivo |
+| Riesgo físico | La IA lo marca, el equipo puede marcarlo o descartarlo con un motivo |
 | Respuesta al cliente | La IA redacta, el equipo edita y envía. Nunca sale sola |
 | Frenar un envío, reponer o devolver | El equipo lo hace y lo marca |
 | Devolución de más de $100.000 | La persona encargada aprueba o rechaza con un motivo |
 | Unir casos repetidos | La app los sugiere, el equipo confirma |
 | Cierre | El equipo, si el servidor valida que está todo |
+
+Si la IA falló, clasificar a mano exige contestar "¿Hay riesgo físico?".
+Después de un descarte, el riesgo vuelve si lo ve cualquiera de las dos extracciones, la del caso completo o la de los mensajes nuevos.
+La extracción completa recibe qué mensajes ya revisó una persona y por qué.
+Si la respuesta final nombra a otra persona, se pide una confirmación que queda en el historial.
 
 Un rechazo devuelve el caso al equipo con el motivo.
 Para cerrarlo hace falta una respuesta enviada después del rechazo, y ya no se pide marcar la devolución como hecha.
@@ -185,6 +217,7 @@ Como no hay usuarios, el historial guarda el rol y no la persona.
 
 - Foto: JPG, PNG o WebP de hasta 5 MB. Next limita las Server Actions a 1 MB, así que se configura `experimental.serverActions.bodySizeLimit` en `6mb`.
 - El nombre de archivo lo genera el servidor.
+- Una foto subida solo se entrega si algún mensaje la usa, y "Vaciar bandeja" borra las fotos subidas de los mensajes borrados.
 - Un rechazo, un corte o un error del modelo se tratan igual: "Revisar a mano".
 - La API key se lee solo en el servidor y nunca se sube al repositorio.
 

@@ -21,7 +21,7 @@ import { analyze, draftForCase, loadExamples, resolvePhotoPath, setAi, submitMes
 
 process.env.DB_PATH = ":memory:";
 
-const order: Order = { product: "Cochecito", price: 1000, deliveredAt: null };
+const order: Order = { product: "Cochecito", price: 1000, priceConfirmed: true, deliveredAt: null };
 
 const facts = (over: Partial<Facts> = {}): Facts => ({
   type: "failure",
@@ -194,8 +194,10 @@ test("loadExamples loads once, groups Nora and works four cases at a time", asyn
   assert.equal(cases.find((c) => c.ref === "R-04")!.messages[0].photo, "R-04.jpg");
 });
 
-const riskOn = (word: string) => async ({ messages }: { messages: { text: string }[] }) =>
-  facts({ physicalRisk: messages.some((m) => m.text.includes(word)) });
+const riskOn =
+  (word: string) =>
+  async ({ messages, riskReviews = {} }: { messages: { id: string; text: string }[]; riskReviews?: object }) =>
+    facts({ physicalRisk: messages.some((m) => !(m.id in riskReviews) && m.text.includes(word)) });
 
 async function dismissedCase() {
   setAi({ extractFacts: riskOn("rota") });
