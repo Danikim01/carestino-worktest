@@ -37,6 +37,8 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 - [ ] R9: los mensajes del mismo cliente por el mismo producto se unen en un caso.
 - [ ] R10: funciona con los 12 mensajes de ejemplo y con mensajes nuevos.
 - [ ] R11: benchmark de esperado contra obtenido, con puntaje.
+- [ ] R12: ninguna respuesta de fondo ni devolución sale sin que una persona la decida, y cada decisión queda registrada.
+- [ ] R13: la persona encargada puede aprobar o rechazar una devolución con un motivo.
 
 ### Fuera de alcance
 

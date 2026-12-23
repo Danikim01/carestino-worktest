@@ -9,7 +9,7 @@ Ver: .paul/PROJECT.md y .paul/SPEC.md (2026-12-23)
 Hito: v0.1 Demo
 Fase: 1 de 3 (Flujo completo)
 Plan: 01-01, 01-02 y 01-03 aprobados
-APPLY 01-01 completo (3/3). En curso en paralelo: 01-02 y 01-03. Quality gate al integrar
+APPLY 01-01 y 01-02 completos. En curso: 01-03. Siguiente: integrar, 01-04 y quality gate
 Última actividad: 2026-12-23, inicio de APPLY 01-01
 
 ```

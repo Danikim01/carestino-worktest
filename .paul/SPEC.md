@@ -133,6 +133,25 @@ El servidor valida estas condiciones, no solo la pantalla.
 Un caso sin clasificar no se puede cerrar: el equipo elige o corrige el tipo a mano y las reglas se recalculan.
 Corregir el tipo o el precio anula una aprobación previa.
 
+## Control humano
+
+La IA propone y una persona decide.
+
+| Paso | Quién decide |
+|---|---|
+| Acuse, datos que faltan y aviso de seguridad | Automático, con textos fijos |
+| Tipo de reclamo | La IA propone, el equipo puede corregirlo |
+| Riesgo físico | La IA lo marca, el equipo puede descartarlo con un motivo |
+| Respuesta al cliente | La IA redacta, el equipo edita y envía. Nunca sale sola |
+| Frenar un envío, reponer o devolver | El equipo lo hace y lo marca |
+| Devolución de más de $100.000 | La persona encargada aprueba o rechaza con un motivo |
+| Cierre | El equipo, si el servidor valida que está todo |
+
+Un rechazo devuelve el caso al equipo con el motivo.
+Para cerrarlo hace falta una respuesta enviada después del rechazo, y ya no se pide marcar la devolución como hecha.
+Cada decisión humana queda en el historial del caso con rol, fecha y detalle, y se ve si la respuesta salió igual al borrador o editada.
+Como no hay usuarios, el historial guarda el rol y no la persona.
+
 ## Errores y validación
 
 - Foto: JPG, PNG o WebP de hasta 5 MB. Next limita las Server Actions a 1 MB, así que se configura `experimental.serverActions.bodySizeLimit` en `6mb`.

@@ -11,7 +11,7 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 
 | Fase | Nombre | Planes | Techo | Estado |
 |---|---|---|---|---|
-| 1 | Flujo completo | 3 | 20 min | Planificada |
+| 1 | Flujo completo | 4 | 20 min | Planificada |
 | 2 | Benchmark | 1 | 7 min | Sin empezar |
 | 3 | Pulido y ensayo | 1 | 8 min | Sin empezar |
 
@@ -19,9 +19,10 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 
 **Objetivo:** un mensaje nuevo va del chat al caso cerrado.
 
-- [ ] 01-01: base, contratos, datos y reglas con pruebas (ola 1)
-- [ ] 01-02: IA, flujo, carga de ejemplos y prueba por consola (ola 2, en paralelo)
+- [x] 01-01: base, contratos, datos y reglas con pruebas (ola 1)
+- [x] 01-02: IA, flujo, carga de ejemplos y prueba por consola (ola 2, en paralelo)
 - [ ] 01-03: chat del cliente y pantallas del equipo (ola 2, en paralelo)
+- [ ] 01-04: control humano, con rechazo e historial (ola 3, al integrar)
 
 ## Fase 2: Benchmark
 
