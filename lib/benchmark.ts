@@ -1,93 +1,157 @@
 import { readFile } from "node:fs/promises";
 import type { Message } from "./db.ts";
 import { NOW } from "./domain.ts";
-import type { Facts, Order, Priority, Verdict } from "./domain.ts";
+import type { Coverage, Facts, Order, PolicyTopic, Priority, Verdict } from "./domain.ts";
 import { readExamples } from "./examples.ts";
 import { extractFromMessages, mapParallel } from "./pipeline.ts";
 import { compareCases, evaluate } from "./rules.ts";
 
 const GOLDEN_PATH = "data/golden.json";
+const RULES_PATH = "data/golden-rules.json";
 
-export type Expected = {
-  order: number;
-  ids: string[];
+export const SUITES = ["examples", "rules"] as const;
+export type Suite = (typeof SUITES)[number];
+
+export type Outcome = {
   type: Facts["type"];
   priority: Priority;
   needsApproval: boolean;
   missingInfo: Facts["missingInfo"];
+  coverage?: Coverage["status"];
+  policyTopics?: PolicyTopic[];
 };
 
-export type BenchmarkCase = {
+export type Field = keyof Outcome;
+
+type ExampleGolden = Outcome & { order: number; ids: string[] };
+
+type RuleGolden = Order & { id: string; now: string; sentAt: string; customer: string; text: string; expected: Outcome };
+
+type Input = {
+  suite: Suite;
   ids: string[];
-  expected: Expected;
-  actual: Pick<Expected, "type" | "priority" | "needsApproval" | "missingInfo"> | null;
-  matches: { type: boolean; priority: boolean; needsApproval: boolean; missingInfo: boolean };
+  expected: Outcome;
+  expectedPosition: number | null;
+  customer: string;
+  order: Order;
+  messages: Message[];
+  now: string;
+};
+
+export type BenchmarkCase = Omit<Input, "order"> & {
+  actual: Required<Outcome> | null;
+  matches: Partial<Record<Field, boolean>>;
   pass: boolean;
-  position: number;
+  position: number | null;
   facts: Facts | null;
   verdict: Verdict;
   seconds: number;
 };
 
-export type Benchmark = { cases: BenchmarkCase[]; passed: number; total: number };
+export type Score = { passed: number; total: number };
+
+export type Benchmark = { cases: BenchmarkCase[]; scores: Record<Suite, Score>; seconds: number };
 
 const sameItems = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
 
-export async function runBenchmark(): Promise<Benchmark> {
-  const golden: Expected[] = JSON.parse(await readFile(GOLDEN_PATH, "utf8"));
-  const examples = await readExamples();
+async function readGolden<T>(path: string): Promise<T[]> {
+  return JSON.parse(await readFile(path, "utf8"));
+}
 
-  const results = await mapParallel(golden, async (expected) => {
-    const rows = examples.filter((example) => expected.ids.includes(example.id));
-    const messages: Message[] = rows.map((row) => ({
-      id: row.id,
-      author: "customer",
-      text: row.text,
-      photo: row.photo,
-      sentAt: row.sentAt,
-    }));
-    const order: Order = {
-      product: rows[0].product,
-      price: rows[0].price,
-      deliveredAt: rows[0].deliveredAt,
-    };
-    const started = performance.now();
-    let facts: Facts | null = null;
-    try {
-      facts = await extractFromMessages(messages, order);
-    } catch (error) {
-      console.error("benchmark failed:", error instanceof Error ? error.constructor.name : typeof error);
-    }
-    const seconds = (performance.now() - started) / 1000;
-    const verdict = evaluate(facts, order, NOW);
-    const actual = facts && {
-      type: facts.type,
-      priority: verdict.priority,
-      needsApproval: verdict.needsApproval,
-      missingInfo: facts.missingInfo,
-    };
-    const matches = {
-      type: actual?.type === expected.type,
-      priority: actual?.priority === expected.priority,
-      needsApproval: actual?.needsApproval === expected.needsApproval,
-      missingInfo: actual !== null && sameItems(actual.missingInfo, expected.missingInfo),
-    };
+async function readInputs(): Promise<Input[]> {
+  const examples = await readExamples();
+  const fromExamples = (await readGolden<ExampleGolden>(GOLDEN_PATH)).map(({ order, ids, ...expected }): Input => {
+    const rows = examples.filter((example) => ids.includes(example.id));
+    const [first] = rows;
     return {
-      ids: expected.ids,
+      suite: "examples",
+      ids,
       expected,
-      actual,
-      matches,
-      pass: Object.values(matches).every(Boolean),
-      position: 0,
-      facts,
-      verdict,
-      seconds,
-      type: facts?.type ?? null,
-      firstReceivedAt: rows[0].sentAt,
+      expectedPosition: order,
+      customer: first.customer,
+      order: { product: first.product, price: first.price, deliveredAt: first.deliveredAt },
+      messages: rows.map(({ id, text, photo, sentAt }) => ({ id, author: "customer", text, photo, sentAt })),
+      now: NOW,
     };
   });
+  const fromRules = (await readGolden<RuleGolden>(RULES_PATH)).map((rule): Input => ({
+    suite: "rules",
+    ids: [rule.id],
+    expected: rule.expected,
+    expectedPosition: null,
+    customer: rule.customer,
+    order: { product: rule.product, price: rule.price, deliveredAt: rule.deliveredAt },
+    messages: [{ id: rule.id, author: "customer", text: rule.text, photo: null, sentAt: rule.sentAt }],
+    now: rule.now,
+  }));
+  return [...fromExamples, ...fromRules];
+}
 
-  [...results].sort(compareCases).forEach((result, index) => (result.position = index + 1));
-  const cases = results.map(({ type, firstReceivedAt, ...result }) => result);
-  return { cases, passed: cases.filter((c) => c.pass).length, total: cases.length };
+function compare(expected: Outcome, actual: Required<Outcome> | null): Partial<Record<Field, boolean>> {
+  return Object.fromEntries(
+    (Object.keys(expected) as Field[]).map((field) => {
+      const wanted = expected[field];
+      const got = actual?.[field];
+      const same = Array.isArray(wanted) ? Array.isArray(got) && sameItems(wanted, got) : wanted === got;
+      return [field, same];
+    }),
+  );
+}
+
+async function runCase({ order, ...input }: Input) {
+  const started = performance.now();
+  let facts: Facts | null = null;
+  try {
+    facts = await extractFromMessages(input.messages, order);
+  } catch (error) {
+    console.error("benchmark failed:", error instanceof Error ? error.constructor.name : typeof error);
+  }
+  const seconds = (performance.now() - started) / 1000;
+  const verdict = evaluate(facts, order, input.now);
+  const actual = facts && {
+    type: facts.type,
+    priority: verdict.priority,
+    needsApproval: verdict.needsApproval,
+    missingInfo: facts.missingInfo,
+    coverage: verdict.coverage.status,
+    policyTopics: facts.policyTopics,
+  };
+  const matches = compare(input.expected, actual);
+  const result: BenchmarkCase = {
+    ...input,
+    actual,
+    matches,
+    pass: Object.values(matches).every(Boolean),
+    position: null,
+    facts,
+    verdict,
+    seconds,
+  };
+  return result;
+}
+
+export async function runBenchmark(): Promise<Benchmark> {
+  const started = performance.now();
+  const cases = await mapParallel(await readInputs(), runCase);
+
+  cases
+    .filter((result) => result.suite === "examples")
+    .map((result) => ({
+      result,
+      verdict: result.verdict,
+      type: result.facts?.type ?? null,
+      firstReceivedAt: result.messages[0].sentAt,
+    }))
+    .sort(compareCases)
+    .forEach(({ result }, index) => (result.position = index + 1));
+
+  const score = (suite: Suite): Score => {
+    const own = cases.filter((result) => result.suite === suite);
+    return { passed: own.filter((result) => result.pass).length, total: own.length };
+  };
+  return {
+    cases,
+    scores: { examples: score("examples"), rules: score("rules") },
+    seconds: (performance.now() - started) / 1000,
+  };
 }

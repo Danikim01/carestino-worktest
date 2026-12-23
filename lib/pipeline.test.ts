@@ -187,21 +187,45 @@ test("parseCsv handles quotes, commas and newlines inside quotes", () => {
   assert.deepEqual(parseCsv('a,b,c\r\n1,"x, ""y""\nz",\n'), [{ a: "1", b: 'x, "y"\nz', c: "" }]);
 });
 
-test("runBenchmark scores every case, survives a failure and leaves the inbox alone", async (t) => {
+test("runBenchmark scores both suites, survives a failure and leaves the inbox alone", async (t) => {
   t.mock.method(console, "error", () => {});
+  let running = 0;
+  let peak = 0;
   setAi({
     extractFacts: async ({ messages }) => {
+      peak = Math.max(peak, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running--;
       if (messages[0].id === "R-03") return fail();
-      return facts({ type: "praise_or_question" });
+      return facts({ type: "praise_or_question", policyTopics: messages[0].id === "C-11" ? ["warranty"] : [] });
     },
   });
   const result = await runBenchmark();
-  assert.equal(result.total, 11);
-  assert.equal(result.passed, 1);
-  assert.equal(result.cases.find((c) => c.ids[0] === "R-11")!.pass, true);
-  const failed = result.cases.find((c) => c.ids[0] === "R-03")!;
-  assert.equal(failed.pass, false);
-  assert.equal(failed.actual, null);
-  assert.equal(new Set(result.cases.map((c) => c.position)).size, 11);
+  const byId = (id: string) => result.cases.find((c) => c.ids[0] === id)!;
+
+  assert.equal(peak, 4);
+  assert.deepEqual(result.scores, { examples: { passed: 1, total: 11 }, rules: { passed: 1, total: 12 } });
+  assert.equal(byId("R-11").pass, true);
+  assert.equal(byId("C-11").pass, true);
+  assert.equal(byId("C-11").suite, "rules");
+  assert.equal(byId("C-10").matches.policyTopics, false);
+  assert.equal(byId("C-10").pass, false);
+  assert.equal("coverage" in byId("C-10").matches, false);
+  assert.equal(byId("C-04").matches.coverage, false);
+  assert.equal("policyTopics" in byId("R-11").matches, false);
+  const failed = byId("R-03");
+  assert.deepEqual([failed.pass, failed.actual, failed.suite], [false, null, "examples"]);
+  assert.equal(new Set(result.cases.filter((c) => c.suite === "examples").map((c) => c.position)).size, 11);
+  assert.equal(byId("C-01").position, null);
   assert.equal((await listCases()).length, 0);
+});
+
+test("rule cases are judged with their own clock", async () => {
+  setAi({
+    extractFacts: async ({ messages }) => facts({ type: messages[0].id === "C-02" ? "cancellation" : "failure", purchaseDate: "2026-03-10" }),
+  });
+  const { cases } = await runBenchmark();
+  const late = cases.find((c) => c.ids[0] === "C-02")!;
+  assert.equal(late.verdict.priority, "normal");
+  assert.equal(late.matches.priority, true);
 });
