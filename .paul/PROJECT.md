@@ -49,6 +49,7 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 - Integraciones con pagos, envíos o stock: las acciones se marcan a mano.
 - Puntaje automático de la redacción de las respuestas.
 - Publicación en internet.
+- RAG: tendría sentido con manuales, catálogo o miles de casos resueltos.
 
 ## Reglas del negocio
 
@@ -69,6 +70,7 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 | Lo que no se entiende va primero entre los normales | Puede esconder un riesgo |
 | Plazo prometido: antes de las 12 si es riesgo o vence hoy, hoy para el resto | La consigna no define ninguno |
 | El cliente usa un chat y no un formulario | Es más natural y permite completar datos en el mismo lugar |
+| Sin RAG | Las cuatro reglas y los datos del caso entran completos en el prompt. Buscar fragmentos solo agrega la chance de omitir una regla |
 | Reloj fijo en 2027-03-10 09:00 | Es la fecha del caso |
 
 ## Aceptación final
@@ -99,7 +101,7 @@ La demo está lista cuando estos cuatro puntos de la consigna se comprueban en e
 | App | Next.js (App Router) y TypeScript |
 | Datos | SQLite con `node:sqlite`, incluido en Node 22 |
 | IA | `@anthropic-ai/sdk`, modelo `claude-opus-5-6`, salida estructurada con Zod |
-| Estilos | CSS propio, sin librería de componentes |
+| Interfaz | shadcn/ui con Tailwind, desde la fase 3 |
 | Pruebas | `node --test` |
 
 El spec técnico está en [SPEC.md](SPEC.md).

@@ -36,7 +36,7 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 **Objetivo:** llegar a la demo sin sorpresas.
 **Depende de:** fases 1 y 2.
 
-- [ ] 03-01: recorrido en navegador, falla simulada de la IA, tres mensajes nuevos, ensayo de un cambio en vivo y README
+- [ ] 03-01: skill verify, interfaz con shadcn/ui, README y quality gate con pstack y Codex
 
 **Cambios en vivo probables:** otro monto de aprobación, otra hora de corte, una categoría nueva o un filtro en la bandeja.
 
