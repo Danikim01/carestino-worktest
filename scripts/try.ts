@@ -2,7 +2,8 @@ import { draftReply, extractFacts } from "../lib/ai.ts";
 import type { Case } from "../lib/db.ts";
 import { NOW } from "../lib/domain.ts";
 import type { Order } from "../lib/domain.ts";
-import { namesThirdParty, readPhoto } from "../lib/pipeline.ts";
+import { namesThirdParty } from "../lib/names.ts";
+import { readPhoto } from "../lib/pipeline.ts";
 import { evaluate } from "../lib/rules.ts";
 
 process.loadEnvFile();
@@ -29,6 +30,8 @@ try {
   const draft = await draftReply({
     case: {
       id: "try",
+      revision: 0,
+      riskReviews: {},
       ref: "N-01",
       customer: "",
       order,

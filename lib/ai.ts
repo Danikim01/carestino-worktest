@@ -30,6 +30,8 @@ Tipo:
 
 physicalRisk se juzga con el texto y también con la foto, aunque el cliente esté contento o solo haga una consulta.
 Es true si una parte que sostiene peso o sujeta al bebé está rota, cortada, deshilachada, floja o no traba.
+Un mensaje con riesgoDescartado ya lo revisó una persona del equipo, que descartó el riesgo físico por ese motivo: no marques physicalRisk solo por lo que ese mensaje o su foto ya mostraban.
+Marcalo si un mensaje sin riesgoDescartado trae una señal de peligro, aunque solo se entienda junto con los anteriores. Ante la duda, true.
 
 missingInfo incluye solo lo que hace falta de verdad para actuar:
 - new_address: pide cambiar la dirección y no dio la nueva.
@@ -71,13 +73,16 @@ const anthropic = () => (client ??= new Anthropic({ timeout: TIMEOUT_MS }));
 
 const weekday = (sentAt: string) => WEEKDAYS[new Date(`${sentAt.slice(0, 10)}T00:00:00Z`).getUTCDay()];
 
-function transcript(messages: Message[]) {
+const orderData = ({ product, price, deliveredAt }: Order) => ({ product, price, deliveredAt });
+
+function transcript(messages: Message[], riskReviews: Record<string, string> = {}) {
   let photos = 0;
   return messages.map((message) => ({
     autor: message.author === "customer" ? "cliente" : "equipo",
     recibido: `${weekday(message.sentAt)} ${message.sentAt}`,
     texto: message.text,
     foto: message.photo ? `foto ${++photos}` : null,
+    riesgoDescartado: riskReviews[message.id],
   }));
 }
 
@@ -85,7 +90,12 @@ function requireEndTurn(stopReason: string | null) {
   if (stopReason !== "end_turn") throw new Error(`Unusable model output: ${stopReason}`);
 }
 
-export async function extractFacts(input: { messages: Message[]; order: Order; photos: Photo[] }): Promise<Facts> {
+export async function extractFacts(input: {
+  messages: Message[];
+  order: Order;
+  photos: Photo[];
+  riskReviews?: Record<string, string>;
+}): Promise<Facts> {
   const response = await anthropic().messages.parse({
     model: MODEL,
     max_tokens: MAX_TOKENS,
@@ -103,7 +113,10 @@ export async function extractFacts(input: { messages: Message[]; order: Order; p
               data: Buffer.from(photo.bytes).toString("base64"),
             },
           })),
-          { type: "text" as const, text: JSON.stringify({ pedido: input.order, mensajes: transcript(input.messages) }) },
+          { type: "text" as const, text: JSON.stringify({
+              pedido: orderData(input.order),
+              mensajes: transcript(input.messages, input.riskReviews),
+            }) },
         ],
       },
     ],
@@ -125,7 +138,7 @@ export async function draftReply(input: { case: Case }): Promise<string> {
         content: JSON.stringify({
           ahora: `${weekday(NOW)} ${NOW}`,
           cliente: customer,
-          pedido: order,
+          pedido: orderData(order),
           mensajes: transcript(messages),
           hechos: facts && { ...facts, thirdPartyNames: undefined },
           reglas: POLICY_TOPICS.map(policyText),

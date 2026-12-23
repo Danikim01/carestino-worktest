@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { draftReply, extractFacts } from "./ai.ts";
 import type { Photo } from "./ai.ts";
-import { addCustomerMessage, getCase, saveDraft, saveFacts } from "./db.ts";
+import { addCustomerMessage, getCase, resetAll, saveDraft, saveFacts } from "./db.ts";
 import type { Case, Message } from "./db.ts";
 import type { Facts, Order } from "./domain.ts";
 import { readExamples } from "./examples.ts";
+import { namesThirdParty } from "./names.ts";
 
 const UPLOADS_DIR = "data/uploads";
 const PHOTO_DIRS = ["data/fotos", UPLOADS_DIR];
@@ -17,7 +18,6 @@ const MAX_PARALLEL = 4;
 const EXTENSIONS = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const THIRD_PARTY_WARNING = "Se descartó el borrador porque nombraba a otra persona. Escribí la respuesta a mano.";
 const DRAFT_FAILED_WARNING = "No se pudo redactar la respuesta. Escribila a mano.";
-const NAME_PARTICLES = ["del", "las", "los", "san", "santa", "von", "van"];
 
 export const ai = { extractFacts, draftReply };
 
@@ -49,7 +49,11 @@ export async function readPhoto(path: string): Promise<Photo> {
   return { bytes: await readFile(path), mediaType };
 }
 
-export async function extractFromMessages(messages: Message[], order: Order): Promise<Facts> {
+export async function extractFromMessages(
+  messages: Message[],
+  order: Order,
+  riskReviews: Record<string, string> = {},
+): Promise<Facts> {
   const photos = await Promise.all(
     messages.flatMap((message) => {
       if (!message.photo) return [];
@@ -58,7 +62,7 @@ export async function extractFromMessages(messages: Message[], order: Order): Pr
       return [readPhoto(path)];
     }),
   );
-  return ai.extractFacts({ messages, order, photos });
+  return ai.extractFacts({ messages, order, photos, riskReviews });
 }
 
 export async function mapParallel<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
@@ -76,9 +80,13 @@ export async function mapParallel<T, R>(items: T[], work: (item: T) => Promise<R
 
 const lastCustomerMessage = (current: Case) => current.messages.findLast((m) => m.author === "customer")?.id;
 
-async function tryExtract(messages: Message[], order: Order): Promise<Facts | null> {
+async function tryExtract(
+  messages: Message[],
+  order: Order,
+  riskReviews?: Record<string, string>,
+): Promise<Facts | null> {
   try {
-    return await extractFromMessages(messages, order);
+    return await extractFromMessages(messages, order, riskReviews);
   } catch (error) {
     logFailure("extractFacts", error);
     return null;
@@ -88,25 +96,24 @@ async function tryExtract(messages: Message[], order: Order): Promise<Facts | nu
 export async function analyze(caseId: string): Promise<void> {
   const before = await getCase(caseId);
   if (!before) return;
-  const dismissed = before.unreviewed !== null;
   const [full, recent] = await Promise.all([
-    tryExtract(before.messages, before.order),
+    tryExtract(before.messages, before.order, before.riskReviews),
     before.unreviewed?.length ? tryExtract(before.unreviewed, before.order) : null,
   ]);
-  const after = await getCase(caseId);
-  if (!after || after.id !== before.id || lastCustomerMessage(after) !== lastCustomerMessage(before)) return;
+  const riskSeen = recent?.physicalRisk ?? false;
+  const facts = full && { ...full, physicalRisk: full.physicalRisk || riskSeen };
 
-  let facts = full;
-  if (facts && dismissed)
-    facts = { ...facts, physicalRisk: recent?.physicalRisk ?? (before.unreviewed!.length > 0 && facts.physicalRisk) };
+  let saved: boolean;
   try {
-    if (!facts && recent?.physicalRisk && after.facts)
-      await saveFacts(caseId, { ...after.facts, physicalRisk: true });
-    await saveFacts(caseId, facts);
+    saved = await saveFacts(caseId, facts, before.revision, riskSeen);
   } catch (error) {
     logFailure("saveFacts", error);
-    await saveFacts(caseId, null);
+    saved = await saveFacts(caseId, null, before.revision);
   }
+  if (saved) return;
+  const after = await getCase(caseId);
+  const sameQuestion = after?.id === before.id && lastCustomerMessage(after) === lastCustomerMessage(before);
+  if (sameQuestion && after?.analysis === "pending" && after.status !== "resolved") await analyze(caseId);
 }
 
 export async function submitMessage(input: {
@@ -124,32 +131,6 @@ export async function submitMessage(input: {
   return { caseId: id };
 }
 
-const wordsOf = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-
-export function namesThirdParty(draft: string, customer: string, names: string[]): boolean {
-  const words = wordsOf(draft);
-  const text = ` ${words.join(" ")} `;
-  const own = wordsOf(customer);
-  return names.some((name) => {
-    const parts = wordsOf(name);
-    const others = parts.filter((part) => !own.includes(part));
-    if (!others.length) return false;
-    return (
-      text.includes(` ${parts.join(" ")} `) ||
-      others.some((part) => part.length > 2 && !NAME_PARTICLES.includes(part) && words.includes(part))
-    );
-  });
-}
-
-const snapshot = (current: Case) =>
-  JSON.stringify([current.id, current.messages, current.facts, current.order, current.refundDecision]);
-
 export async function draftForCase(caseId: string): Promise<void> {
   const before = await getCase(caseId);
   if (!before?.facts || !before.replyOwed) return;
@@ -165,8 +146,14 @@ export async function draftForCase(caseId: string): Promise<void> {
     logFailure("draftReply", error);
     warning = DRAFT_FAILED_WARNING;
   }
-  const after = await getCase(caseId);
-  if (after && snapshot(after) === snapshot(before)) await saveDraft(caseId, draft, warning);
+  await saveDraft(caseId, draft, warning, before.revision);
+}
+
+export async function emptyInbox(): Promise<void> {
+  const photos = await resetAll();
+  await Promise.all(
+    photos.filter((name) => SAFE_NAME.test(name)).map((name) => rm(join(UPLOADS_DIR, basename(name)), { force: true })),
+  );
 }
 
 export async function loadExamples(): Promise<void> {
@@ -177,7 +164,12 @@ export async function loadExamples(): Promise<void> {
       customer: example.customer,
       text: example.text,
       photo: example.photo,
-      order: { product: example.product, price: example.price, deliveredAt: example.deliveredAt },
+      order: {
+        product: example.product,
+        price: example.price,
+        priceConfirmed: true,
+        deliveredAt: example.deliveredAt,
+      },
       sentAt: example.sentAt,
       autoGroup: true,
     });

@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NOW, TYPE_LABELS, factsSchema } from "./domain.ts";
 import type { Facts, Order, Verdict } from "./domain.ts";
-import { compareCases, evaluate } from "./rules.ts";
+import { namesThirdParty } from "./names.ts";
+import { compareCases, evaluate, formatMoney } from "./rules.ts";
 
 export type Message = { id: string; author: "customer" | "team"; text: string; photo: string | null; sentAt: string };
 export type Role = "agent" | "manager";
@@ -23,7 +24,10 @@ export type EventKind =
   | "risk_dismissed"
   | "merged"
   | "closed"
-  | "reopened";
+  | "reopened"
+  | "price_confirmed"
+  | "risk_raised"
+  | "name_confirmed";
 export type CaseEvent = {
   kind: EventKind;
   role: Role | "customer";
@@ -31,10 +35,17 @@ export type CaseEvent = {
   detail: string;
   draft: string | null;
 };
-export type CaseRef = { id: string; ref: string };
+export type CaseRef = { id: string; ref: string; revision: number };
+
+export const STALE_ERROR = "El caso cambió mientras lo mirabas. Revisalo y probá de nuevo.";
+export const THIRD_PARTY_ERROR = "La respuesta nombra a otra persona que aparece en la foto. Confirmá si la enviás igual.";
+const RESOLVED_ERROR = "El caso ya está resuelto.";
+const ANALYSIS_TIMEOUT_MS = 90_000;
 export type Case = {
   id: string;
   ref: string;
+  revision: number;
+  riskReviews: Record<string, string>;
   customer: string;
   order: Order;
   messages: Message[];
@@ -73,6 +84,9 @@ type CaseRow = {
   reply_after_seq: number;
   merged_into: string | null;
   status: CaseStatus;
+  revision: number;
+  price_confirmed: number;
+  analysis_since: number;
 };
 
 const SCHEMA = `
@@ -119,6 +133,10 @@ const ADDED_COLUMNS = [
   ["cases", "reply_after_seq", "INTEGER NOT NULL DEFAULT 0"],
   ["cases", "merged_into", "TEXT"],
   ["messages", "risk_reviewed", "INTEGER NOT NULL DEFAULT 0"],
+  ["messages", "risk_note", "TEXT"],
+  ["cases", "revision", "INTEGER NOT NULL DEFAULT 0"],
+  ["cases", "price_confirmed", "INTEGER NOT NULL DEFAULT 0"],
+  ["cases", "analysis_since", "INTEGER NOT NULL DEFAULT 0"],
 ];
 
 function migrate(db: DatabaseSync) {
@@ -131,6 +149,7 @@ function migrate(db: DatabaseSync) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
       if (column === "refund_status" && columns(table).includes("approved"))
         db.exec("UPDATE cases SET refund_status = 'approved' WHERE approved = 1");
+      if (column === "price_confirmed") db.exec("UPDATE cases SET price_confirmed = 1 WHERE ref NOT LIKE 'N-%'");
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -200,27 +219,40 @@ const lastSeq = (caseId: string, author: Message["author"]) =>
 function findDuplicate(row: CaseRow): CaseRef | null {
   if (row.status === "resolved" || !row.product_key) return null;
   const match = sql(
-    "SELECT id, ref FROM cases WHERE status != 'resolved' AND customer_key = ? AND product_key = ? AND rowid < (SELECT rowid FROM cases WHERE id = ?) ORDER BY rowid LIMIT 1",
+    "SELECT id, ref, revision FROM cases WHERE status != 'resolved' AND customer_key = ? AND product_key = ? AND rowid < (SELECT rowid FROM cases WHERE id = ?) ORDER BY rowid LIMIT 1",
   ).get(row.customer_key, row.product_key, row.id);
   return match ? ({ ...match } as CaseRef) : null;
 }
 
+function analysisOf(row: CaseRow, facts: Facts | null): Analysis {
+  if (row.facts && !facts) return "failed";
+  const stuck = row.analysis === "pending" && Date.now() - row.analysis_since > ANALYSIS_TIMEOUT_MS;
+  return stuck ? "failed" : row.analysis;
+}
+
 function toCase(row: CaseRow): Case {
   const facts = parseFacts(row.facts);
-  const order = { product: row.product, price: row.price, deliveredAt: row.delivered_at };
-  const analysis = row.facts && !facts ? "failed" : row.analysis;
+  const order = {
+    product: row.product,
+    price: row.price,
+    priceConfirmed: row.price_confirmed === 1,
+    deliveredAt: row.delivered_at,
+  };
+  const analysis = analysisOf(row, facts);
   let verdict = evaluate(facts, order, NOW);
   if (analysis === "failed" && facts && verdict.priority !== "risk") {
     const { replyBy } = evaluate(null, order, NOW);
     verdict = { ...verdict, priority: "due_today", reason: "Revisar a mano", replyBy };
   }
-  const cutoffPassed =
-    !!facts && !!order.deliveredAt && evaluate({ ...facts, physicalRisk: false }, order, NOW).dueAt === null;
-  const reviewed = sql("SELECT 1 FROM messages WHERE case_id = ? AND risk_reviewed = 1").get(row.id);
+  const reviews = sql("SELECT id, risk_note AS note FROM messages WHERE case_id = ? AND risk_reviewed = 1").all(
+    row.id,
+  ) as { id: string; note: string | null }[];
   const awaiting = verdict.needsApproval && row.refund_status === "pending";
   return {
     id: row.id,
     ref: row.ref,
+    revision: row.revision,
+    riskReviews: Object.fromEntries(reviews.map(({ id, note }) => [id, note ?? "Falsa alarma"])),
     customer: row.customer,
     order,
     messages: messagesWhere("", row.id),
@@ -231,10 +263,10 @@ function toCase(row: CaseRow): Case {
     draftWarning: row.draft_warning,
     actionDone: row.action_done === 1,
     shipmentStopped: row.shipment_stopped === 1,
-    shipmentMarkRequired: facts?.type === "cancellation" && !cutoffPassed,
+    shipmentMarkRequired: facts?.type === "cancellation" && verdict.shipment === "in_time",
     refundDecision: { status: row.refund_status, reason: row.refund_reason },
     replyOwed: lastSeq(row.id, "team") <= Math.max(lastSeq(row.id, "customer"), row.reply_after_seq),
-    unreviewed: reviewed ? messagesWhere("AND author = 'customer' AND risk_reviewed = 0", row.id) : null,
+    unreviewed: reviews.length ? messagesWhere("AND author = 'customer' AND risk_reviewed = 0", row.id) : null,
     duplicateOf: findDuplicate(row),
     status: row.status === "awaiting_approval" && !awaiting ? "open" : row.status,
   };
@@ -256,14 +288,24 @@ function record(caseId: string, kind: EventKind, role: CaseEvent["role"], detail
   );
 }
 
-function resetDecision(caseId: string) {
-  sql("UPDATE cases SET refund_status = 'pending', refund_reason = NULL WHERE id = ?").run(caseId);
+function voidDecision(caseId: string) {
+  sql("UPDATE cases SET refund_status = 'pending', refund_reason = NULL, action_done = 0 WHERE id = ?").run(caseId);
 }
 
-function revokeRefundMark(caseId: string) {
-  const { verdict, refundDecision } = toCase(requireRow(caseId));
-  if (verdict.needsApproval && refundDecision.status !== "approved")
-    sql("UPDATE cases SET action_done = 0 WHERE id = ?").run(caseId);
+function bump(caseId: string) {
+  sql("UPDATE cases SET revision = revision + 1, draft = NULL, draft_warning = NULL WHERE id = ?").run(caseId);
+}
+
+const isStale = (row: CaseRow, caseId: string, revision?: number) =>
+  revision !== undefined && (row.id !== caseId || row.revision !== revision);
+
+function change<T>(caseId: string, revision: number | undefined, work: (current: Case, row: CaseRow) => T): T {
+  return transaction(() => {
+    const row = requireRow(caseId);
+    if (row.status === "resolved") throw new Error(RESOLVED_ERROR);
+    if (isStale(row, caseId, revision)) throw new Error(STALE_ERROR);
+    return work(toCase(row), row);
+  });
 }
 
 function insertMessage(caseId: string, message: Message) {
@@ -277,28 +319,35 @@ function insertMessage(caseId: string, message: Message) {
   );
 }
 
-function writeOrder(row: CaseRow, order: Order) {
-  sql("UPDATE cases SET product = ?, product_key = ?, price = ?, delivered_at = ? WHERE id = ?").run(
+function writeOrder(caseId: string, order: Order) {
+  sql("UPDATE cases SET product = ?, product_key = ?, price = ?, price_confirmed = ?, delivered_at = ? WHERE id = ?").run(
     order.product,
     keyOf(order.product),
     order.price,
+    Number(order.priceConfirmed === true),
     order.deliveredAt,
-    row.id,
+    caseId,
   );
-  if (order.price !== row.price) {
-    resetDecision(row.id);
-    revokeRefundMark(row.id);
-  }
 }
 
-function writeFacts(row: CaseRow, facts: Facts) {
+function writeFacts(row: CaseRow, facts: Facts, analysis: Analysis = "done") {
   const previous = parseFacts(row.facts);
-  sql("UPDATE cases SET facts = ?, analysis = 'done' WHERE id = ?").run(JSON.stringify(facts), row.id);
-  if (previous?.type !== facts.type || previous.physicalRisk !== facts.physicalRisk) {
-    resetDecision(row.id);
-    revokeRefundMark(row.id);
-  }
+  const json = JSON.stringify(facts);
+  sql("UPDATE cases SET facts = ?, analysis = ? WHERE id = ?").run(json, analysis, row.id);
+  if (previous?.type !== facts.type || previous.physicalRisk !== facts.physicalRisk) voidDecision(row.id);
+  if (json !== row.facts || analysis !== row.analysis) bump(row.id);
 }
+
+const BLANK_FACTS = {
+  physicalRisk: false,
+  missingInfo: [],
+  customerDeadline: null,
+  purchaseDate: null,
+  photoFindings: null,
+  thirdPartyNames: [],
+  batch: null,
+  summary: "",
+};
 
 export async function addCustomerMessage(input: {
   caseId?: string;
@@ -341,11 +390,14 @@ export async function addCustomerMessage(input: {
       row = requireRow(id);
     }
 
-    writeOrder(row, {
-      product: row.product ?? (input.order.product?.trim() || null),
-      price: row.price ?? input.order.price,
-      deliveredAt: row.delivered_at ?? input.order.deliveredAt,
-    });
+    if (!input.caseId) {
+      writeOrder(row.id, {
+        product: row.product ?? (input.order.product?.trim() || null),
+        price: row.price ?? input.order.price,
+        priceConfirmed: row.price === null ? input.order.priceConfirmed : row.price_confirmed === 1,
+        deliveredAt: row.delivered_at ?? input.order.deliveredAt,
+      });
+    }
     insertMessage(row.id, {
       id: messageId ?? randomUUID(),
       author: "customer",
@@ -353,85 +405,146 @@ export async function addCustomerMessage(input: {
       photo: input.photo,
       sentAt: input.sentAt ?? NOW,
     });
-    sql("UPDATE cases SET analysis = 'pending', draft = NULL, draft_warning = NULL WHERE id = ?").run(row.id);
+    sql("UPDATE cases SET analysis = 'pending', analysis_since = ? WHERE id = ?").run(Date.now(), row.id);
+    voidDecision(row.id);
+    bump(row.id);
     if (row.status === "resolved") {
-      sql("UPDATE cases SET status = 'open', action_done = 0, shipment_stopped = 0 WHERE id = ?").run(row.id);
-      resetDecision(row.id);
+      sql("UPDATE cases SET status = 'open', shipment_stopped = 0 WHERE id = ?").run(row.id);
       record(row.id, "reopened", "customer", "Nuevo mensaje del cliente");
     }
     return toCase(requireRow(row.id));
   });
 }
 
-export async function saveFacts(caseId: string, facts: Facts | null): Promise<void> {
-  transaction(() => {
+export async function saveFacts(
+  caseId: string,
+  facts: Facts | null,
+  revision?: number,
+  riskSeen = false,
+): Promise<boolean> {
+  return transaction(() => {
     const row = requireRow(caseId);
+    if (row.status === "resolved" || isStale(row, caseId, revision)) return false;
+    const known = parseFacts(row.facts);
     if (!facts) {
-      sql("UPDATE cases SET analysis = 'failed' WHERE id = ?").run(row.id);
-      return;
+      if (riskSeen && known) writeFacts(row, { ...known, physicalRisk: true }, "failed");
+      else sql("UPDATE cases SET analysis = 'failed' WHERE id = ?").run(row.id);
+      return true;
     }
     const parsed = factsSchema.parse(facts);
-    const knownRisk = parseFacts(row.facts)?.physicalRisk ?? false;
-    writeFacts(row, { ...parsed, physicalRisk: parsed.physicalRisk || knownRisk });
+    writeFacts(row, { ...parsed, physicalRisk: parsed.physicalRisk || (known?.physicalRisk ?? false) });
+    return true;
   });
 }
 
-export async function setType(caseId: string, type: Facts["type"], role: Role = "agent"): Promise<void> {
-  transaction(() => {
-    const row = requireRow(caseId);
-    const previous = parseFacts(row.facts);
-    const current = previous ?? {
-      physicalRisk: false,
-      missingInfo: [],
-      customerDeadline: null,
-      purchaseDate: null,
-      photoFindings: null,
-      thirdPartyNames: [],
-      batch: null,
-      summary: "",
-    };
-    writeFacts(row, factsSchema.parse({ ...current, type }));
-    sql("UPDATE cases SET draft = NULL, draft_warning = NULL WHERE id = ?").run(row.id);
-    if (previous?.type !== type) {
-      const from = previous ? TYPE_LABELS[previous.type] : "Sin clasificar";
-      record(row.id, "type_changed", role, `${from} → ${TYPE_LABELS[type]}`);
+export async function restartAnalysis(caseId: string, revision?: number): Promise<void> {
+  change(caseId, revision, (current) => {
+    sql("UPDATE cases SET analysis = 'pending', analysis_since = ? WHERE id = ?").run(Date.now(), current.id);
+  });
+}
+
+const ORDER_LABELS = { product: "Producto", price: "Precio", deliveredAt: "Entrega" };
+
+export async function saveCase(
+  caseId: string,
+  input: { type?: Facts["type"]; risk?: boolean; order?: Order },
+  role: Role = "agent",
+  revision?: number,
+): Promise<boolean> {
+  return change(caseId, revision, (current, row) => {
+    let changed = false;
+    const { type, risk, order } = input;
+    if (type && (type !== current.facts?.type || current.analysis === "failed")) {
+      const physicalRisk = current.facts?.physicalRisk ?? false;
+      if (current.analysis !== "done" && !physicalRisk && risk === undefined)
+        throw new Error("Respondé si hay riesgo físico.");
+      writeFacts(row, factsSchema.parse({ ...BLANK_FACTS, ...current.facts, type, physicalRisk: physicalRisk || !!risk }));
+      if (current.facts && current.facts.type !== type)
+        sql("UPDATE cases SET reply_after_seq = (SELECT COALESCE(MAX(seq), 0) FROM messages) WHERE id = ?").run(row.id);
+      const from = current.facts ? TYPE_LABELS[current.facts.type] : "Sin clasificar";
+      const answer = risk === undefined ? "" : `. Riesgo físico: ${risk ? "sí" : "no"}`;
+      record(row.id, "type_changed", role, `${from} → ${TYPE_LABELS[type]}${answer}`);
+      changed = true;
     }
+    if (order) {
+      const changes = (Object.keys(ORDER_LABELS) as (keyof typeof ORDER_LABELS)[]).filter(
+        (key) => current.order[key] !== order[key],
+      );
+      if (changes.length) {
+        const priceConfirmed = changes.includes("price") || current.order.priceConfirmed;
+        writeOrder(row.id, { ...order, priceConfirmed });
+        voidDecision(row.id);
+        bump(row.id);
+        const detail = changes.map(
+          (key) => `${ORDER_LABELS[key]}: ${current.order[key] ?? "sin dato"} → ${order[key] ?? "sin dato"}`,
+        );
+        record(row.id, "order_edited", role, detail.join(". "));
+        changed = true;
+      }
+    }
+    return changed;
   });
 }
 
-const ORDER_LABELS: Record<keyof Order, string> = { product: "Producto", price: "Precio", deliveredAt: "Entrega" };
+export async function setType(caseId: string, type: Facts["type"], role: Role = "agent", risk?: boolean): Promise<void> {
+  await saveCase(caseId, { type, risk }, role);
+}
 
 export async function updateOrder(caseId: string, order: Order, role: Role = "agent"): Promise<void> {
-  transaction(() => {
-    const row = requireRow(caseId);
-    const before = toCase(row).order;
-    const changes = (Object.keys(ORDER_LABELS) as (keyof Order)[])
-      .filter((key) => before[key] !== order[key])
-      .map((key) => `${ORDER_LABELS[key]}: ${before[key] ?? "sin dato"} → ${order[key] ?? "sin dato"}`);
-    writeOrder(row, order);
-    if (changes.length) record(row.id, "order_edited", role, changes.join(". "));
+  await saveCase(caseId, { order }, role);
+}
+
+export async function confirmPrice(caseId: string, role: Role = "agent", revision?: number): Promise<void> {
+  change(caseId, revision, ({ id, order }) => {
+    if (order.price === null) throw new Error("El caso no tiene un precio para confirmar.");
+    if (order.priceConfirmed) return;
+    sql("UPDATE cases SET price_confirmed = 1 WHERE id = ?").run(id);
+    bump(id);
+    record(id, "price_confirmed", role, reviewed(order));
   });
 }
 
-export async function saveDraft(caseId: string, draft: string | null, warning: string | null): Promise<void> {
-  const row = requireRow(caseId);
-  sql("UPDATE cases SET draft = ?, draft_warning = ? WHERE id = ?").run(draft, warning, row.id);
+const reviewed = ({ price, product }: Order) =>
+  `${price === null ? "Precio sin dato" : formatMoney(price)} · ${product ?? "Producto sin indicar"}`;
+
+export async function saveDraft(
+  caseId: string,
+  draft: string | null,
+  warning: string | null,
+  revision?: number,
+): Promise<void> {
+  transaction(() => {
+    const row = requireRow(caseId);
+    if (row.status === "resolved" || isStale(row, caseId, revision)) return;
+    sql("UPDATE cases SET draft = ?, draft_warning = ? WHERE id = ?").run(draft, warning, row.id);
+  });
 }
 
-export async function sendReply(caseId: string, text: string, role: Role = "agent"): Promise<void> {
+export async function sendReply(
+  caseId: string,
+  text: string,
+  role: Role = "agent",
+  { revision, namesConfirmed = false }: { revision?: number; namesConfirmed?: boolean } = {},
+): Promise<void> {
   const reply = text.trim();
   if (!reply) throw new Error("La respuesta no puede estar vacía.");
-  transaction(() => {
-    const row = requireRow(caseId);
-    insertMessage(row.id, { id: randomUUID(), author: "team", text: reply, photo: null, sentAt: NOW });
-    record(row.id, "reply_sent", role, reply, row.draft);
-    sql("UPDATE cases SET draft = NULL, draft_warning = NULL WHERE id = ?").run(row.id);
+  change(caseId, revision, ({ id, customer, facts, draft }) => {
+    const names = namesThirdParty(reply, customer, facts?.thirdPartyNames ?? []);
+    if (names && !namesConfirmed) throw new Error(THIRD_PARTY_ERROR);
+    insertMessage(id, { id: randomUUID(), author: "team", text: reply, photo: null, sentAt: NOW });
+    record(id, "reply_sent", role, reply, draft);
+    if (names) record(id, "name_confirmed", role, "Se envió una respuesta que nombra a otra persona, con confirmación.");
+    bump(id);
   });
 }
 
-export async function setActionDone(caseId: string, done: boolean, role: Role = "agent"): Promise<void> {
-  transaction(() => {
-    const current = toCase(requireRow(caseId));
+export async function setActionDone(
+  caseId: string,
+  done: boolean,
+  role: Role = "agent",
+  revision?: number,
+): Promise<void> {
+  change(caseId, revision, (current) => {
     if (done && current.verdict.needsApproval && current.refundDecision.status !== "approved")
       throw new Error("No se puede marcar la devolución sin aprobación.");
     if (done === current.actionDone) return;
@@ -441,76 +554,89 @@ export async function setActionDone(caseId: string, done: boolean, role: Role = 
   });
 }
 
-export async function setShipmentStopped(caseId: string, stopped: boolean, role: Role = "agent"): Promise<void> {
-  transaction(() => {
-    const current = toCase(requireRow(caseId));
+export async function setShipmentStopped(
+  caseId: string,
+  stopped: boolean,
+  role: Role = "agent",
+  revision?: number,
+): Promise<void> {
+  change(caseId, revision, (current) => {
     if (stopped === current.shipmentStopped) return;
     sql("UPDATE cases SET shipment_stopped = ? WHERE id = ?").run(Number(stopped), current.id);
     record(current.id, "shipment_marked", role, stopped ? "Envío frenado" : "Desmarcado: Envío frenado");
   });
 }
 
-function requireOpenRefund(caseId: string): Case {
-  const current = toCase(requireRow(caseId));
-  if (current.status === "resolved") throw new Error("El caso ya está resuelto.");
-  if (!current.verdict.needsApproval) throw new Error("Este caso no necesita aprobación.");
-  return current;
+function requireRefund({ verdict }: Case) {
+  if (!verdict.needsApproval) throw new Error("Este caso no necesita aprobación.");
 }
 
-export async function requestApproval(caseId: string, role: Role = "agent"): Promise<void> {
-  transaction(() => {
-    const current = requireOpenRefund(caseId);
+export async function requestApproval(caseId: string, role: Role = "agent", revision?: number): Promise<void> {
+  change(caseId, revision, (current) => {
+    requireRefund(current);
     if (current.refundDecision.status !== "pending" || current.status === "awaiting_approval") return;
     sql("UPDATE cases SET status = 'awaiting_approval' WHERE id = ?").run(current.id);
     record(current.id, "approval_requested", role, current.verdict.approvalReason ?? "");
   });
 }
 
-function decide(caseId: string, role: Role, decision: RefundDecision) {
+function decide(caseId: string, role: Role, decision: RefundDecision, revision?: number) {
   if (role !== "manager") throw new Error("Solo la persona encargada puede aprobar o rechazar.");
-  transaction(() => {
-    const current = requireOpenRefund(caseId);
+  change(caseId, revision, (current) => {
+    requireRefund(current);
     const { status, reason } = decision;
     if (status === "rejected" && current.actionDone) throw new Error("La devolución ya figura como hecha.");
     if (current.refundDecision.status === status) return;
     sql(
-      "UPDATE cases SET refund_status = ?, refund_reason = ?, status = 'open', draft = NULL, draft_warning = NULL, reply_after_seq = (SELECT COALESCE(MAX(seq), 0) FROM messages) WHERE id = ?",
+      "UPDATE cases SET refund_status = ?, refund_reason = ?, status = 'open', reply_after_seq = (SELECT COALESCE(MAX(seq), 0) FROM messages) WHERE id = ?",
     ).run(status, reason, current.id);
-    record(current.id, status === "approved" ? "approved" : "rejected", role, reason ?? "");
+    bump(current.id);
+    if (status === "approved") record(current.id, "approved", role, reviewed(current.order));
+    else record(current.id, "rejected", role, reason ?? "");
   });
 }
 
-export async function approve(caseId: string, role: Role): Promise<void> {
-  decide(caseId, role, { status: "approved", reason: null });
+export async function approve(caseId: string, role: Role, revision?: number): Promise<void> {
+  decide(caseId, role, { status: "approved", reason: null }, revision);
 }
 
-export async function reject(caseId: string, role: Role, reason: string): Promise<void> {
+export async function reject(caseId: string, role: Role, reason: string, revision?: number): Promise<void> {
   if (role === "manager" && !reason.trim()) throw new Error("Escribí el motivo del rechazo.");
-  decide(caseId, role, { status: "rejected", reason: reason.trim() });
+  decide(caseId, role, { status: "rejected", reason: reason.trim() }, revision);
 }
 
-export async function dismissRisk(caseId: string, role: Role, reason: string, seenMessageId?: string): Promise<void> {
+export async function dismissRisk(caseId: string, role: Role, reason: string, revision?: number): Promise<void> {
   if (!reason.trim()) throw new Error("Escribí el motivo.");
-  transaction(() => {
-    const row = requireRow(caseId);
-    const facts = parseFacts(row.facts);
+  change(caseId, revision, ({ id, facts, analysis }) => {
     if (!facts?.physicalRisk) throw new Error("El caso no tiene riesgo físico marcado.");
-    if (row.analysis === "pending") throw new Error("Todavía estamos leyendo el último mensaje. Esperá un momento.");
-    const latest = sql("SELECT id FROM messages WHERE case_id = ? AND author = 'customer' ORDER BY seq DESC LIMIT 1").get(
-      row.id,
+    if (analysis === "pending") throw new Error("Todavía estamos leyendo el último mensaje. Esperá un momento.");
+    sql("UPDATE cases SET facts = ? WHERE id = ?").run(JSON.stringify({ ...facts, physicalRisk: false }), id);
+    sql("UPDATE messages SET risk_reviewed = 1, risk_note = ? WHERE case_id = ? AND risk_reviewed = 0").run(
+      reason.trim(),
+      id,
     );
-    if (seenMessageId && latest?.id !== seenMessageId)
-      throw new Error("Llegó un mensaje nuevo. Leelo antes de descartar el riesgo.");
-    sql("UPDATE cases SET facts = ?, draft = NULL, draft_warning = NULL WHERE id = ?").run(
-      JSON.stringify({ ...facts, physicalRisk: false }),
-      row.id,
-    );
-    sql("UPDATE messages SET risk_reviewed = 1 WHERE case_id = ?").run(row.id);
-    record(row.id, "risk_dismissed", role, reason.trim());
+    voidDecision(id);
+    bump(id);
+    record(id, "risk_dismissed", role, reason.trim());
   });
 }
 
-export async function mergeCases(sourceId: string, targetId: string, role: Role = "agent"): Promise<void> {
+export async function raiseRisk(caseId: string, role: Role, reason: string, revision?: number): Promise<void> {
+  if (!reason.trim()) throw new Error("Escribí el motivo.");
+  change(caseId, revision, ({ facts, analysis }, row) => {
+    if (facts?.physicalRisk) throw new Error("El caso ya tiene riesgo físico marcado.");
+    const next = factsSchema.parse({ type: "unclear", ...BLANK_FACTS, ...facts, physicalRisk: true });
+    writeFacts(row, next, facts ? analysis : analysis === "done" ? "failed" : analysis);
+    record(row.id, "risk_raised", role, reason.trim());
+  });
+}
+
+export async function mergeCases(
+  sourceId: string,
+  targetId: string,
+  role: Role = "agent",
+  seen?: { source: number; target: number },
+): Promise<void> {
   transaction(() => {
     const source = sql("SELECT rowid, * FROM cases WHERE id = ?").get(sourceId) as
       | (CaseRow & { rowid: number })
@@ -521,16 +647,24 @@ export async function mergeCases(sourceId: string, targetId: string, role: Role 
     if (!source || !target) throw new Error("No existe el caso.");
     if (source.id === target.id) throw new Error("No se puede unir un caso consigo mismo.");
     if (source.merged_into || target.merged_into) throw new Error("El caso ya fue unido.");
-    if (source.status === "resolved" || target.status === "resolved") throw new Error("El caso ya está resuelto.");
+    if (source.status === "resolved" || target.status === "resolved") throw new Error(RESOLVED_ERROR);
+    if (seen && (source.revision !== seen.source || target.revision !== seen.target)) throw new Error(STALE_ERROR);
     if (source.customer_key !== target.customer_key) throw new Error("Solo se unen casos con el mismo nombre.");
+    if (!source.product_key || source.product_key !== target.product_key)
+      throw new Error("Solo se unen casos del mismo producto.");
+    if (source.price !== null && target.price !== null && source.price !== target.price)
+      throw new Error("Los dos casos tienen precios distintos. Corregí los datos antes de unirlos.");
+    if (source.delivered_at && target.delivered_at && source.delivered_at !== target.delivered_at)
+      throw new Error("Los dos casos tienen fechas de entrega distintas. Corregí los datos antes de unirlos.");
     if (source.rowid < target.rowid) throw new Error("Se une siempre al caso más antiguo.");
 
     sql("UPDATE messages SET case_id = ? WHERE case_id = ?").run(target.id, source.id);
     sql("UPDATE events SET case_id = ? WHERE case_id = ?").run(target.id, source.id);
     sql("UPDATE cases SET status = 'resolved', merged_into = ? WHERE id = ?").run(target.id, source.id);
-    writeOrder(target, {
-      product: target.product ?? source.product,
+    writeOrder(target.id, {
+      product: target.product,
       price: target.price ?? source.price,
+      priceConfirmed: target.price_confirmed === 1 || source.price_confirmed === 1,
       deliveredAt: target.delivered_at ?? source.delivered_at,
     });
     const sourceFacts = parseFacts(source.facts);
@@ -541,8 +675,10 @@ export async function mergeCases(sourceId: string, targetId: string, role: Role 
         physicalRisk: facts.physicalRisk || (sourceFacts?.physicalRisk ?? false),
       });
     sql(
-      "UPDATE cases SET analysis = 'pending', status = 'open', draft = NULL, draft_warning = NULL, reply_after_seq = (SELECT COALESCE(MAX(seq), 0) FROM messages) WHERE id = ?",
-    ).run(target.id);
+      "UPDATE cases SET analysis = 'pending', analysis_since = ?, status = 'open', shipment_stopped = MAX(shipment_stopped, ?), reply_after_seq = (SELECT COALESCE(MAX(seq), 0) FROM messages) WHERE id = ?",
+    ).run(Date.now(), source.shipment_stopped, target.id);
+    voidDecision(target.id);
+    bump(target.id);
     record(target.id, "merged", role, `Se unió ${source.ref}`);
   });
 }
@@ -556,16 +692,20 @@ export async function listEvents(caseId: string): Promise<CaseEvent[]> {
 export async function closeCase(
   caseId: string,
   role: Role = "agent",
+  revision?: number,
 ): Promise<{ ok: true } | { ok: false; missing: string[] }> {
   return transaction(() => {
-    const current = toCase(requireRow(caseId));
+    const row = requireRow(caseId);
+    const current = toCase(row);
     if (current.status === "resolved") return { ok: true };
+    if (isStale(row, caseId, revision)) throw new Error(STALE_ERROR);
 
     const { needsApproval, isRefund } = current.verdict;
     const decision = needsApproval ? current.refundDecision.status : null;
     const rejected = decision === "rejected";
     const missing: string[] = [];
-    if (!current.facts) missing.push("Clasificar el caso");
+    if (current.analysis === "pending") missing.push("Todavía estamos leyendo el último mensaje");
+    else if (!current.facts || current.analysis === "failed") missing.push("Clasificar el caso");
     if (current.replyOwed)
       missing.push(decision && decision !== "pending" ? "Avisarle al cliente la decisión" : "Responder el último mensaje");
     if (!rejected && current.shipmentMarkRequired && !current.shipmentStopped)
@@ -607,6 +747,16 @@ export async function listCases(): Promise<Case[]> {
     );
 }
 
-export async function resetAll(): Promise<void> {
-  transaction(() => database().exec("DELETE FROM events; DELETE FROM messages; DELETE FROM cases;"));
+export async function hasPhoto(name: string): Promise<boolean> {
+  return sql("SELECT 1 FROM messages WHERE photo = ?").get(name) !== undefined;
+}
+
+export async function resetAll(): Promise<string[]> {
+  return transaction(() => {
+    const photos = sql("SELECT photo FROM messages WHERE photo IS NOT NULL")
+      .all()
+      .map((message) => message.photo as string);
+    database().exec("DELETE FROM events; DELETE FROM messages; DELETE FROM cases;");
+    return photos;
+  });
 }

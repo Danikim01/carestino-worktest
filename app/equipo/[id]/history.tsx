@@ -14,6 +14,9 @@ const EVENT_LABELS: Record<CaseEvent["kind"], string> = {
   merged: "Casos unidos",
   closed: "Caso cerrado",
   reopened: "Caso reabierto",
+  price_confirmed: "Precio confirmado",
+  risk_raised: "Riesgo marcado",
+  name_confirmed: "Nombre de otra persona confirmado",
 };
 
 const ROLE_LABELS: Record<CaseEvent["role"], string> = {

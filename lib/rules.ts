@@ -1,4 +1,4 @@
-import type { Coverage, Facts, Order, Priority, Verdict } from "./domain.ts";
+import type { Coverage, Facts, Order, Priority, Shipment, Verdict } from "./domain.ts";
 
 export const LIMITS = {
   approvalPrice: 100000,
@@ -64,13 +64,25 @@ function coverageOf(facts: Facts, deliveryDay: string | null, today: string): Co
   return none("not_applicable", "No aplica cobertura");
 }
 
-function actionFor(facts: Facts, coverage: Coverage, cutoff: string | null, late: boolean): string {
+function shipmentOf(deliveredAt: string | null, deliveryDay: string | null, now: string): Shipment {
+  if (!deliveryDay) return "unknown";
+  if (deliveredAt! <= now) return "delivered";
+  return now > `${deliveryDay} ${LIMITS.cutoffTime}` ? "late" : "in_time";
+}
+
+function actionFor(facts: Facts, coverage: Coverage, cutoff: string | null, shipment: Shipment | null): string {
+  const late = shipment === "late";
   if (facts.physicalRisk) {
     return coverage.status === "covered"
       ? "Indicar que deje de usar el producto y reemplazarlo."
       : `Indicar que deje de usar el producto. ${coverage.detail}: revisar el caso sin prometer reemplazo.`;
   }
   const cutoffLabel = clockLabel(LIMITS.cutoffTime);
+
+  if (shipment === "delivered") {
+    const request = facts.type === "cancellation" ? "la cancelación" : "el cambio de dirección";
+    return `La entrega ya pasó: no prometer ${request}. Confirmar con el cliente qué recibió.`;
+  }
 
   switch (facts.type) {
     case "cancellation":
@@ -122,6 +134,7 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
       dueAt: null,
       coverage: { status: "to_confirm", until: null, estimated: false, detail: "Dato a confirmar" },
       action: "Leer los mensajes y revisar a mano.",
+      shipment: null,
       isRefund: false,
       needsApproval: false,
       approvalReason: null,
@@ -132,7 +145,8 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
   const deliveryDay = parseDay(order.deliveredAt?.slice(0, 10) ?? null);
   const hasCutoff = facts.type === "cancellation" || facts.type === "address_change";
   const cutoff = hasCutoff && deliveryDay ? `${deliveryDay} ${LIMITS.cutoffTime}` : null;
-  const late = cutoff !== null && now > cutoff;
+  const shipment = hasCutoff ? shipmentOf(order.deliveredAt, deliveryDay, now) : null;
+  const closed = shipment === "late" || shipment === "delivered";
 
   let priority: Priority = "normal";
   let reason = "Sin urgencia";
@@ -142,7 +156,9 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
   } else if (hasCutoff && !cutoff) {
     priority = "due_today";
     reason = "Sin fecha de entrega: confirmar hoy";
-  } else if (cutoff && late) {
+  } else if (shipment === "delivered") {
+    reason = "La entrega ya pasó";
+  } else if (shipment === "late") {
     reason = `El corte de las ${cutoffLabel} ya pasó`;
   } else if (cutoff && deliveryDay === today) {
     priority = "due_today";
@@ -158,19 +174,24 @@ export function evaluate(facts: Facts | null, order: Order, now: string): Verdic
 
   const coverage = coverageOf(facts, deliveryDay, today);
   const isRefund = REFUND_TYPES.includes(facts.type);
-  const needsApproval = isRefund && !(order.price !== null && order.price <= LIMITS.approvalPrice);
+  const declared = order.price !== null && order.priceConfirmed === false;
+  const needsApproval =
+    isRefund && !(order.price !== null && !declared && order.price <= LIMITS.approvalPrice);
   const approvalReason = !needsApproval
     ? null
     : order.price === null
       ? "Precio sin confirmar: la devolución necesita aprobación"
-      : `La devolución supera ${formatMoney(LIMITS.approvalPrice)}`;
+      : declared
+        ? `Precio de ${formatMoney(order.price)} declarado por el cliente, sin confirmar: la devolución necesita aprobación`
+        : `La devolución supera ${formatMoney(LIMITS.approvalPrice)}`;
 
   return {
     priority,
     reason,
-    dueAt: facts.physicalRisk ? parseDateTime(facts.customerDeadline) : late ? null : cutoff,
+    dueAt: facts.physicalRisk ? parseDateTime(facts.customerDeadline) : closed ? null : cutoff,
     coverage,
-    action: actionFor(facts, coverage, cutoff, late),
+    action: actionFor(facts, coverage, cutoff, shipment),
+    shipment,
     isRefund,
     needsApproval,
     approvalReason,
