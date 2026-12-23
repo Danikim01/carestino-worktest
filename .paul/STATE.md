@@ -9,7 +9,7 @@ Ver: .paul/PROJECT.md y .paul/SPEC.md (2026-12-23)
 Hito: v0.1 Demo
 Fase: 1 de 3 (Flujo completo)
 Plan: 01-01, 01-02 y 01-03 aprobados
-APPLY 01-01, 01-02, 01-03 y 02-01 completos. En curso: 01-04. Siguiente: integrar y 03-01. Quality gate con base 7d8c806
+Fases 1 y 2 integradas. Siguiente: prueba del usuario, 03-01 y quality gate con base 7d8c806
 Última actividad: 2026-12-23, inicio de APPLY 01-01
 
 ```
@@ -21,7 +21,6 @@ PLAN ──▶ APPLY ──▶ UNIFY
 
 | Bloqueo | Impacto | Resolución |
 |---|---|---|
-| No hay remote de GitHub | No se puede subir | Crear el repositorio al final, con permiso del usuario |
 
 ## Continuidad
 

@@ -154,6 +154,9 @@ El enlace del caso unido lleva al caso que lo recibió.
 
 `open`, `awaiting_approval`, `resolved`.
 Cerrar exige una respuesta enviada, la acción marcada y, si corresponde, la aprobación.
+En una cancelación a tiempo se marcan por separado "Envío frenado", que no espera la aprobación, y "Devolución hecha", que sí.
+Después de una decisión o de unir casos hace falta una respuesta nueva.
+La persona encargada puede cambiar su decisión hasta que la devolución figure como hecha.
 El servidor valida estas condiciones, no solo la pantalla.
 Un caso sin clasificar no se puede cerrar: el equipo elige o corrige el tipo a mano y las reglas se recalculan.
 Corregir el tipo o el precio anula una aprobación previa.

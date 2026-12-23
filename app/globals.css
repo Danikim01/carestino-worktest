@@ -534,6 +534,58 @@ dd {
   margin: 0;
 }
 
+.flush {
+  margin: 0;
+}
+
+.duplicate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem var(--space);
+  margin-top: var(--space);
+}
+
+.duplicate p {
+  margin: 0;
+}
+
+.history {
+  margin-top: var(--space);
+}
+
+.history dl {
+  margin-top: 0.4rem;
+}
+
+.history ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history li {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.history li p {
+  margin: 0.2rem 0 0;
+  white-space: pre-wrap;
+}
+
+.history .history-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+}
+
+.history-head span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 @media (min-width: 60rem) {
   .detail {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

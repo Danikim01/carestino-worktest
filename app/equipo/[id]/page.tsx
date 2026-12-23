@@ -1,14 +1,17 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
-import { getCase } from "../../../lib/db.ts";
+import { getCase, listEvents } from "../../../lib/db.ts";
 import type { Case } from "../../../lib/db.ts";
 import { MISSING_INFO_LABELS, TYPE_LABELS } from "../../../lib/domain.ts";
 import { AutoRefresh } from "../../auto-refresh.tsx";
 import { STATUS_LABELS, formatDate, photoUrl } from "../../format.ts";
 import { readRole } from "../../role.ts";
 import { PriorityBadge } from "../priority-badge.tsx";
-import { CaseDataForm, CloseForm, ReplyForm } from "./panel.tsx";
+import { History } from "./history.tsx";
+import { CaseDataForm, CloseForm, MergeButton, RefundForm, ReplyForm, RiskForm } from "./panel.tsx";
+
+const APPROVAL_LABELS = { pending: "Pendiente", approved: "Aprobada", rejected: "Rechazada" } as const;
 
 const COVERAGE_LABELS = {
   covered: "Cubierto",
@@ -43,9 +46,18 @@ function FactList({ facts }: { facts: NonNullable<Case["facts"]> }) {
 
 export default async function TeamCasePage({ params }: { params: Promise<{ id: string }> }) {
   await connection();
-  const found = await getCase((await params).id);
+  const requested = (await params).id;
+  const found = await getCase(requested);
   if (!found) notFound();
-  const { id, verdict, facts, analysis, status } = found;
+  if (found.id !== requested) redirect(`/equipo/${found.id}`);
+  const { id, verdict, facts, analysis, status, refundDecision, duplicateOf } = found;
+  const isManager = (await readRole()) === "manager";
+  const refundBlocked =
+    !verdict.needsApproval || refundDecision.status === "approved"
+      ? null
+      : refundDecision.status === "rejected"
+        ? "La devolución se rechazó: no hay nada que marcar."
+        : "La devolución se puede marcar cuando la persona encargada la apruebe.";
   const resolved = status === "resolved";
 
   return (
@@ -62,6 +74,15 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
         {verdict.dueAt && <span>Vence {formatDate(verdict.dueAt)}</span>}
         <span className="case-status">{STATUS_LABELS[status]}</span>
       </div>
+      {duplicateOf && (
+        <div className="warning duplicate">
+          <p>
+            Posible repetido de <Link href={`/equipo/${duplicateOf.id}`}>{duplicateOf.ref}</Link>: coinciden el nombre
+            y el producto.
+          </p>
+          <MergeButton caseId={id} caseRef={found.ref} targetId={duplicateOf.id} targetRef={duplicateOf.ref} />
+        </div>
+      )}
       {analysis === "failed" && (
         <p className="warning">No pudimos analizar el mensaje. Leelo y elegí el tipo a mano.</p>
       )}
@@ -113,7 +134,8 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
                 <dd>
                   {!verdict.needsApproval
                     ? "No hace falta"
-                    : `${found.approved ? "Aprobada" : "Pendiente"}. ${verdict.approvalReason}`}
+                    : `${APPROVAL_LABELS[refundDecision.status]}. ${verdict.approvalReason}`}
+                  {refundDecision.reason && `. Motivo del rechazo: ${refundDecision.reason}`}
                 </dd>
               </div>
             </dl>
@@ -123,18 +145,36 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
           ) : (
             <>
               <ReplyForm key={`reply-${id}`} caseId={id} draft={found.draft} />
+              {verdict.needsApproval && (
+                <RefundForm
+                  key={`refund-${id}`}
+                  caseId={id}
+                  decision={refundDecision}
+                  approvalReason={verdict.approvalReason}
+                  refundDone={found.actionDone}
+                  waiting={status === "awaiting_approval"}
+                  isManager={isManager}
+                />
+              )}
               <CloseForm
                 caseId={id}
+                showShipment={facts?.type === "cancellation"}
+                shipmentStopped={found.shipmentStopped}
                 actionDone={found.actionDone}
-                needsApproval={verdict.needsApproval}
-                approved={found.approved}
-                isManager={(await readRole()) === "manager"}
+                isRefund={verdict.isRefund}
+                refundBlocked={refundBlocked}
               />
+              {facts?.physicalRisk && <RiskForm
+                  key={`risk-${id}`}
+                  caseId={id}
+                  seenMessageId={found.messages.findLast((message) => message.author === "customer")?.id ?? ""}
+                />}
               <CaseDataForm key={`data-${id}`} caseId={id} type={facts?.type ?? ""} order={found.order} />
             </>
           )}
         </div>
       </div>
+      <History events={await listEvents(id)} />
       <AutoRefresh />
     </>
   );
