@@ -3,7 +3,17 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { beforeEach, test } from "node:test";
 import { runBenchmark } from "./benchmark.ts";
-import { addCustomerMessage, getCase, listCases, resetAll, saveFacts, sendReply } from "./db.ts";
+import {
+  addCustomerMessage,
+  approve,
+  dismissRisk,
+  getCase,
+  listCases,
+  reject,
+  resetAll,
+  saveFacts,
+  sendReply,
+} from "./db.ts";
 import type { Facts, Order } from "./domain.ts";
 import { parseCsv } from "./examples.ts";
 import { draftForCase, loadExamples, resolvePhotoPath, setAi, submitMessage } from "./pipeline.ts";
@@ -180,6 +190,91 @@ test("loadExamples loads once, groups Nora and works four cases at a time", asyn
   ]);
   assert.ok(cases.every((c) => c.draft));
   assert.equal(cases.find((c) => c.ref === "R-04")!.messages[0].photo, "R-04.jpg");
+});
+
+const riskOn = (word: string) => async ({ messages }: { messages: { text: string }[] }) =>
+  facts({ physicalRisk: messages.some((m) => m.text.includes(word)) });
+
+async function dismissedCase() {
+  setAi({ extractFacts: riskOn("rota") });
+  const { caseId } = await submit({ text: "La traba está rota" });
+  await dismissRisk(caseId, "agent", "Es decorativa");
+  return caseId;
+}
+
+test("an old dismissed message does not raise the risk again", async () => {
+  const caseId = await dismissedCase();
+  await submit({ caseId, text: "Gracias" });
+  assert.equal((await read(caseId)).analysis, "done");
+  assert.equal((await read(caseId)).facts?.physicalRisk, false);
+});
+
+test("a new message that shows risk marks a dismissed case again", async () => {
+  const caseId = await dismissedCase();
+  await submit({ caseId, text: "Ahora se soltó la rueda rota" });
+  assert.equal((await read(caseId)).verdict.priority, "risk");
+});
+
+test("when the check of the new message fails, the full analysis decides", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const caseId = await dismissedCase();
+  setAi({
+    extractFacts: async ({ messages }) => (messages.length === 1 ? fail() : facts({ physicalRisk: true })),
+  });
+  await submit({ caseId, text: "Otra cosa" });
+  assert.equal((await read(caseId)).verdict.priority, "risk");
+});
+
+test("a new risk is kept even if the full analysis fails", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const caseId = await dismissedCase();
+  setAi({
+    extractFacts: async ({ messages }) => (messages.length > 1 ? fail() : facts({ physicalRisk: true })),
+  });
+  await submit({ caseId, text: "Se soltó" });
+  assert.equal((await read(caseId)).verdict.priority, "risk");
+  assert.equal((await read(caseId)).analysis, "failed");
+});
+
+test("a dismissal made while the analysis runs is not undone", async () => {
+  const { caseId } = await (setAi({ extractFacts: riskOn("rota") }), submit({ text: "La traba está rota" }));
+  let dismissed = false;
+  setAi({
+    extractFacts: async (input) => {
+      if (!dismissed) {
+        dismissed = true;
+        await dismissRisk(caseId, "agent", "Es decorativa");
+      }
+      return riskOn("rota")(input);
+    },
+  });
+  await submit({ caseId, text: "Hola" });
+  assert.equal((await read(caseId)).facts?.physicalRisk, false);
+});
+
+test("the draft is rewritten after a decision, even if the team had already replied", async () => {
+  setAi({ extractFacts: async () => facts({ type: "return" }) });
+  const { caseId } = await submit({ order: { ...order, price: 310000 } });
+  await sendReply(caseId, "Lo revisamos");
+  setAi({ draftReply: async ({ case: c }) => `Decisión: ${c.refundDecision.status}` });
+  await reject(caseId, "manager", "Fuera de plazo");
+  await draftForCase(caseId);
+  assert.equal((await read(caseId)).draft, "Decisión: rejected");
+  setAi({
+    draftReply: async () => {
+      await approve(caseId, "manager");
+      return "Viejo";
+    },
+  });
+  await draftForCase(caseId);
+  assert.equal((await read(caseId)).draft, null);
+});
+
+test("a web message with another person's name and product gets its own case", async () => {
+  const first = await submit();
+  const second = await submit();
+  assert.notEqual(first.caseId, second.caseId);
+  assert.equal((await read(second.caseId)).messages.length, 1);
 });
 
 test("parseCsv handles quotes, commas and newlines inside quotes", () => {

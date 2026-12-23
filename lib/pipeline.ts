@@ -76,18 +76,35 @@ export async function mapParallel<T, R>(items: T[], work: (item: T) => Promise<R
 
 const lastCustomerMessage = (current: Case) => current.messages.findLast((m) => m.author === "customer")?.id;
 
-async function analyze(caseId: string): Promise<void> {
-  const before = await getCase(caseId);
-  if (!before) return;
-  let facts: Facts | null = null;
+async function tryExtract(messages: Message[], order: Order): Promise<Facts | null> {
   try {
-    facts = await extractFromMessages(before.messages, before.order);
+    return await extractFromMessages(messages, order);
   } catch (error) {
     logFailure("extractFacts", error);
+    return null;
   }
+}
+
+const reviewState = (current: Case) => JSON.stringify(current.unreviewed?.map((message) => message.id) ?? null);
+
+export async function analyze(caseId: string): Promise<void> {
+  const before = await getCase(caseId);
+  if (!before) return;
+  const dismissed = before.unreviewed !== null;
+  const [full, recent] = await Promise.all([
+    tryExtract(before.messages, before.order),
+    before.unreviewed?.length ? tryExtract(before.unreviewed, before.order) : null,
+  ]);
   const after = await getCase(caseId);
   if (!after || lastCustomerMessage(after) !== lastCustomerMessage(before)) return;
+  if (reviewState(after) !== reviewState(before)) return analyze(caseId);
+
+  let facts = full;
+  if (facts && dismissed)
+    facts = { ...facts, physicalRisk: recent?.physicalRisk ?? (before.unreviewed!.length > 0 && facts.physicalRisk) };
   try {
+    if (!facts && recent?.physicalRisk && after.facts)
+      await saveFacts(caseId, { ...after.facts, physicalRisk: true });
     await saveFacts(caseId, facts);
   } catch (error) {
     logFailure("saveFacts", error);
@@ -133,11 +150,12 @@ export function namesThirdParty(draft: string, customer: string, names: string[]
   });
 }
 
-const snapshot = (current: Case) => JSON.stringify([current.messages, current.facts, current.order]);
+const snapshot = (current: Case) =>
+  JSON.stringify([current.id, current.messages, current.facts, current.order, current.refundDecision]);
 
 export async function draftForCase(caseId: string): Promise<void> {
   const before = await getCase(caseId);
-  if (!before?.facts || before.messages.at(-1)?.author === "team") return;
+  if (!before?.facts || !before.replyOwed) return;
   let draft: string | null = null;
   let warning: string | null = null;
   try {
@@ -164,6 +182,7 @@ export async function loadExamples(): Promise<void> {
       photo: example.photo,
       order: { product: example.product, price: example.price, deliveredAt: example.deliveredAt },
       sentAt: example.sentAt,
+      autoGroup: true,
     });
     ids.add(id);
   }

@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { beforeEach, test } from "node:test";
 import {
   addCustomerMessage,
   approve,
   closeCase,
+  dismissRisk,
   getCase,
   listCases,
+  listEvents,
+  mergeCases,
+  reject,
+  requestApproval,
   resetAll,
   saveDraft,
   saveFacts,
   sendReply,
   setActionDone,
+  setShipmentStopped,
   setType,
   updateOrder,
 } from "./db.ts";
@@ -49,13 +59,15 @@ async function readyToClose(over: Partial<Order> = {}) {
   const { id } = await add({ order: order(over) });
   await saveFacts(id, facts());
   await sendReply(id, "Lo revisamos");
-  await setActionDone(id, true);
+  await setShipmentStopped(id, true);
+  if (!(await read(id)).verdict.needsApproval) await setActionDone(id, true);
   return id;
 }
 
-test("two messages from Nora about the same product make one case", async () => {
-  const first = await add({ messageId: "R-05", sentAt: "2027-03-09 21:15" });
+test("two example messages from Nora about the same product make one case", async () => {
+  const first = await add({ messageId: "R-05", sentAt: "2027-03-09 21:15", autoGroup: true });
   const second = await add({
+    autoGroup: true,
     customer: "  nora   QUIRÓGA ",
     order: order({ product: " cochécito " }),
     text: "Sigo esperando",
@@ -96,7 +108,8 @@ test("a new message resets analysis and draft, and reopens a resolved case", asy
   assert.equal(reopened.status, "open");
   assert.equal(reopened.analysis, "pending");
   assert.equal(reopened.actionDone, false);
-  assert.equal(reopened.approved, false);
+  assert.equal(reopened.refundDecision.status, "pending");
+  assert.equal(reopened.shipmentStopped, false);
   assert.equal(reopened.draft, null);
   assert.equal(reopened.draftWarning, null);
 });
@@ -111,7 +124,7 @@ test("a repeated messageId is ignored", async () => {
 
 test("order fields fill in missing data without erasing or replacing known data", async () => {
   const first = await add({ order: order({ price: null }) });
-  const filled = await add({ order: order({ price: 5000, deliveredAt: null }) });
+  const filled = await add({ caseId: first.id, order: order({ price: 5000, deliveredAt: null }) });
   assert.deepEqual(filled.order, order({ price: 5000 }));
   const kept = await add({ caseId: first.id, order: { product: null, price: 1, deliveredAt: null } });
   assert.deepEqual(kept.order, order({ price: 5000 }));
@@ -179,9 +192,10 @@ test("close is blocked for each missing condition", async () => {
   };
   assert.equal((await missing()).length, 3);
   await saveFacts(id, facts());
-  assert.equal((await missing()).length, 2);
+  assert.equal((await missing()).length, 3);
   await sendReply(id, "Listo");
-  assert.deepEqual(await missing(), ["Marcar la acción como hecha"]);
+  assert.deepEqual(await missing(), ["Marcar el envío como frenado", "Marcar la devolución como hecha"]);
+  await setShipmentStopped(id, true);
   await setActionDone(id, true);
   assert.deepEqual(await closeCase(id), { ok: true });
   assert.equal((await read(id)).status, "resolved");
@@ -199,7 +213,6 @@ test("an unclassified case cannot close", async () => {
 test("a reply before the latest customer message does not count", async () => {
   const id = await readyToClose({ price: 1000 });
   await add({ caseId: id });
-  await setActionDone(id, true);
   assert.deepEqual(await closeCase(id), { ok: false, missing: ["Responder el último mensaje"] });
 });
 
@@ -209,43 +222,234 @@ test("sendReply rejects blank text", async () => {
   assert.equal((await read(id)).messages.length, 1);
 });
 
-test("a 150000 cancellation waits for the manager, then closes", async () => {
+test("a 150000 cancellation waits for the manager, then needs a new reply and the refund mark", async () => {
   const id = await readyToClose();
-  const blocked = await closeCase(id);
-  assert.equal(blocked.ok, false);
+  assert.equal((await closeCase(id)).ok, false);
   assert.equal((await read(id)).status, "awaiting_approval");
-  await assert.rejects(approve(id, "agent"), /Solo la persona encargada puede aprobar\./);
-  assert.equal((await read(id)).approved, false);
+  await assert.rejects(approve(id, "agent"), /persona encargada/);
+  await assert.rejects(reject(id, "agent", "No"), /persona encargada/);
+  await assert.rejects(setActionDone(id, true), /aprob/);
+  assert.equal((await read(id)).refundDecision.status, "pending");
   await approve(id, "manager");
   assert.equal((await read(id)).status, "open");
+  assert.deepEqual(await closeCase(id), {
+    ok: false,
+    missing: ["Avisarle al cliente la decisión", "Marcar la devolución como hecha"],
+  });
+  await sendReply(id, "Aprobada");
+  await setActionDone(id, true);
   assert.deepEqual(await closeCase(id), { ok: true });
 });
 
-test("approval is void after a type or price change", async () => {
+test("a rejected refund needs a reason, a new reply and no marks", async () => {
+  const { id } = await add({ order: order({ price: 310000 }) });
+  await saveFacts(id, facts({ type: "return" }));
+  await sendReply(id, "Lo revisamos");
+  await assert.rejects(reject(id, "manager", "  "), /motivo/);
+  await reject(id, "manager", "Fuera de plazo");
+  const rejected = await read(id);
+  assert.deepEqual(rejected.refundDecision, { status: "rejected", reason: "Fuera de plazo" });
+  assert.equal(rejected.replyOwed, true);
+  await assert.rejects(setActionDone(id, true), /aprob/);
+  assert.deepEqual(await closeCase(id), { ok: false, missing: ["Avisarle al cliente la decisión"] });
+  await sendReply(id, "No podemos devolverlo");
+  assert.deepEqual(await closeCase(id), { ok: true });
+});
+
+test("a decision is only valid when the refund needs approval", async () => {
+  const { id } = await add({ order: order({ price: 100000 }) });
+  await saveFacts(id, facts({ type: "return" }));
+  await assert.rejects(approve(id, "manager"), /no necesita/);
+  await assert.rejects(reject(id, "manager", "x"), /no necesita/);
+  await assert.rejects(requestApproval(id), /no necesita/);
+});
+
+test("a refund already marked as done cannot be rejected", async () => {
+  const id = await readyToClose();
+  await approve(id, "manager");
+  await setActionDone(id, true);
+  await assert.rejects(reject(id, "manager", "x"), /hecha/);
+});
+
+test("approval is void after a type, price or relevant fact change", async () => {
   const { id } = await add();
   await saveFacts(id, facts());
   const approved = async () => {
     await approve(id, "manager");
-    assert.equal((await read(id)).approved, true);
+    assert.equal((await read(id)).refundDecision.status, "approved");
   };
-  const isVoid = async () => assert.equal((await read(id)).approved, false);
+  const isVoid = async () => assert.equal((await read(id)).refundDecision.status, "pending");
 
   await approved();
   await saveFacts(id, facts({ summary: "Otro" }));
   await updateOrder(id, order({ deliveredAt: null }));
-  assert.equal((await read(id)).approved, true);
+  assert.equal((await read(id)).refundDecision.status, "approved");
+  await setActionDone(id, true);
   await setType(id, "return");
   await isVoid();
+  assert.equal((await read(id)).actionDone, false);
   await approved();
   await saveFacts(id, facts());
   await isVoid();
   await approved();
+  await saveFacts(id, facts({ physicalRisk: true }));
+  await isVoid();
+  await approved();
   await updateOrder(id, order({ price: 200000 }));
   await isVoid();
-  await updateOrder(id, order({ price: null }));
-  await approved();
+});
+
+test("the team can ask for the approval without closing", async () => {
+  const { id } = await add();
+  await saveFacts(id, facts());
+  await requestApproval(id);
+  assert.equal((await read(id)).status, "awaiting_approval");
+  await requestApproval(id);
+  assert.equal((await listEvents(id)).filter((e) => e.kind === "approval_requested").length, 1);
+});
+
+test("the shipment can be marked stopped before the decision, and is not demanded after the cutoff", async () => {
+  const { id } = await add();
+  await saveFacts(id, facts());
+  await setShipmentStopped(id, true);
+  assert.equal((await read(id)).shipmentStopped, true);
+  const late = await add({ order: order({ price: 1000, deliveredAt: "2027-03-09 16:00" }) });
+  await saveFacts(late.id, facts());
+  await sendReply(late.id, "Ya salió");
+  await setActionDone(late.id, true);
+  assert.deepEqual(await closeCase(late.id), { ok: true });
+});
+
+test("history records each decision with role, real time and detail", async () => {
+  const { id } = await add();
+  await saveFacts(id, facts());
+  await setType(id, "return");
+  await updateOrder(id, order({ price: 310000 }), "agent");
+  await saveDraft(id, "Borrador IA", null);
+  await sendReply(id, "Texto editado", "agent");
+  await requestApproval(id, "agent");
+  await approve(id, "manager");
+  await saveDraft(id, "Aprobada", null);
+  await sendReply(id, "Aprobada", "manager");
+  await setActionDone(id, true, "agent");
+  await closeCase(id, "agent");
   await add({ caseId: id });
-  await isVoid();
+  const events = await listEvents(id);
+  assert.deepEqual(
+    events.map((e) => [e.kind, e.role]),
+    [
+      ["type_changed", "agent"],
+      ["order_edited", "agent"],
+      ["reply_sent", "agent"],
+      ["approval_requested", "agent"],
+      ["approved", "manager"],
+      ["reply_sent", "manager"],
+      ["action_marked", "agent"],
+      ["closed", "agent"],
+      ["reopened", "customer"],
+    ],
+  );
+  assert.deepEqual([events[2].detail, events[2].draft], ["Texto editado", "Borrador IA"]);
+  assert.deepEqual([events[5].detail, events[5].draft], ["Aprobada", "Aprobada"]);
+  assert.match(events[1].detail, /150000.*310000/);
+  const now = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    dateStyle: "short",
+  }).format(new Date());
+  assert.ok(events.every((e) => e.at.startsWith(now) && !e.at.startsWith("2027-03-10")));
+});
+
+test("a dismissed risk needs a reason, survives a failed analysis and marks older messages reviewed", async () => {
+  const { id } = await add({ order: order({ price: 1000 }) });
+  await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
+  assert.equal((await read(id)).unreviewed, null);
+  await assert.rejects(dismissRisk(id, "agent", " "), /motivo/);
+  await dismissRisk(id, "agent", "Es una costura decorativa");
+  assert.equal((await read(id)).verdict.priority, "normal");
+  assert.deepEqual((await read(id)).unreviewed, []);
+  await saveFacts(id, null);
+  assert.equal((await read(id)).verdict.priority, "due_today");
+  assert.equal((await read(id)).facts?.physicalRisk, false);
+  await add({ caseId: id, text: "Nuevo" });
+  assert.deepEqual((await read(id)).unreviewed?.map((m) => m.text), ["Nuevo"]);
+  assert.match((await listEvents(id))[0].detail, /costura/);
+  await assert.rejects(dismissRisk(id, "agent", "x"), /riesgo/);
+});
+
+test("web messages never join another case, the team sees the duplicate and merges it", async () => {
+  const older = await add({ text: "Primero", order: order({ price: null }) });
+  await saveFacts(older.id, facts());
+  const newer = await add({ customer: "nora quiroga", text: "Segundo" });
+  assert.notEqual(newer.id, older.id);
+  assert.equal(newer.messages.length, 1);
+  assert.deepEqual(newer.duplicateOf, { id: older.id, ref: older.ref });
+  assert.equal((await read(older.id)).duplicateOf, null);
+  await saveFacts(newer.id, facts({ type: "failure", physicalRisk: true }));
+  await add({ caseId: older.id, text: "Tercero" });
+
+  await mergeCases(newer.id, older.id, "agent");
+  const merged = await read(newer.id);
+  assert.equal(merged.id, older.id);
+  assert.deepEqual(merged.messages.map((m) => m.text), ["Primero", "Segundo", "Tercero"]);
+  assert.equal(merged.analysis, "pending");
+  assert.equal(merged.facts?.physicalRisk, true);
+  assert.equal(merged.replyOwed, true);
+  assert.equal(merged.order.price, 150000);
+  assert.equal((await listCases()).length, 1);
+  assert.equal((await listEvents(older.id)).at(-1)?.kind, "merged");
+  assert.equal((await add({ caseId: newer.id, text: "Cuarto" })).id, older.id);
+});
+
+test("merge rejects itself, another name, the wrong direction, resolved and merged cases", async () => {
+  const a = await add();
+  const b = await add();
+  const c = await add({ customer: "Otra Persona" });
+  await assert.rejects(mergeCases(a.id, a.id, "agent"), /mismo/);
+  await assert.rejects(mergeCases(c.id, a.id, "agent"), /nombre/);
+  await assert.rejects(mergeCases(a.id, b.id, "agent"), /antiguo/);
+  const done = await readyToClose({ price: 1000, product: "Silla" });
+  await closeCase(done);
+  const d = await add({ order: order({ product: "Silla" }) });
+  assert.equal(d.duplicateOf, null);
+  await assert.rejects(mergeCases(d.id, done, "agent"), /resuelto/);
+  await mergeCases(b.id, a.id, "agent");
+  await assert.rejects(mergeCases(b.id, a.id, "agent"), /mismo|unido/);
+});
+
+test("example grouping never joins a web case", async () => {
+  const web = await add();
+  const example = await add({ messageId: "R-01", autoGroup: true });
+  assert.notEqual(example.id, web.id);
+});
+
+test("an old database is migrated in place", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "claims-"));
+  const path = join(dir, "old.db");
+  const old = new DatabaseSync(path);
+  old.exec(`
+    CREATE TABLE cases (id TEXT PRIMARY KEY, ref TEXT NOT NULL, customer TEXT NOT NULL, customer_key TEXT NOT NULL,
+      product TEXT, product_key TEXT, price INTEGER, delivered_at TEXT, analysis TEXT NOT NULL DEFAULT 'pending',
+      facts TEXT, draft TEXT, draft_warning TEXT, action_done INTEGER NOT NULL DEFAULT 0,
+      approved INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open');
+    CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+      case_id TEXT NOT NULL REFERENCES cases(id), author TEXT NOT NULL, text TEXT NOT NULL, photo TEXT, sent_at TEXT NOT NULL);
+    INSERT INTO cases (id, ref, customer, customer_key, approved) VALUES ('x', 'N-01', 'Ana', 'ana', 1);
+    INSERT INTO messages (id, case_id, author, text, sent_at) VALUES ('N-01', 'x', 'customer', 'Hola', '2027-03-10 09:00');
+  `);
+  old.close();
+  const shared = globalThis as Record<string, unknown>;
+  const memory = shared.claimsStore;
+  shared.claimsStore = undefined;
+  process.env.DB_PATH = path;
+  try {
+    assert.equal((await read("x")).refundDecision.status, "approved");
+    await add({ caseId: "x" });
+    assert.equal((await read("x")).messages.length, 2);
+  } finally {
+    process.env.DB_PATH = ":memory:";
+    shared.claimsStore = memory;
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("awaiting_approval ends when approval is no longer needed", async () => {

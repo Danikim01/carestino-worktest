@@ -39,7 +39,12 @@ try {
       draft: null,
       draftWarning: null,
       actionDone: false,
-      approved: false,
+      shipmentStopped: false,
+      shipmentMarkRequired: false,
+      refundDecision: { status: "pending", reason: null },
+      replyOwed: true,
+      unreviewed: null,
+      duplicateOf: null,
       status: "open",
     },
   });
