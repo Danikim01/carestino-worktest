@@ -1,0 +1,141 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { getCase } from "../../../lib/db.ts";
+import type { Case } from "../../../lib/db.ts";
+import { MISSING_INFO_LABELS, TYPE_LABELS } from "../../../lib/domain.ts";
+import { AutoRefresh } from "../../auto-refresh.tsx";
+import { STATUS_LABELS, formatDate, photoUrl } from "../../format.ts";
+import { readRole } from "../../role.ts";
+import { PriorityBadge } from "../priority-badge.tsx";
+import { CaseDataForm, CloseForm, ReplyForm } from "./panel.tsx";
+
+const COVERAGE_LABELS = {
+  covered: "Cubierto",
+  expired: "Vencido",
+  not_applicable: "No aplica",
+  to_confirm: "A confirmar",
+} as const;
+
+function FactList({ facts }: { facts: NonNullable<Case["facts"]> }) {
+  const rows: [string, string][] = [
+    ["Tipo", TYPE_LABELS[facts.type]],
+    ["Riesgo físico", facts.physicalRisk ? "Sí" : "No"],
+    ["Resumen", facts.summary || "-"],
+    ["Falta", facts.missingInfo.map((key) => MISSING_INFO_LABELS[key]).join(", ") || "Nada"],
+    ["Fecha límite del cliente", facts.customerDeadline ? formatDate(facts.customerDeadline) : "-"],
+    ["Fecha de compra", facts.purchaseDate ? formatDate(facts.purchaseDate) : "-"],
+    ["Lote", facts.batch ?? "-"],
+    ["En la foto", facts.photoFindings ?? "-"],
+    ["Otras personas en la foto", facts.thirdPartyNames.join(", ") || "-"],
+  ];
+  return (
+    <dl>
+      {rows.map(([term, value]) => (
+        <div key={term}>
+          <dt>{term}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export default async function TeamCasePage({ params }: { params: Promise<{ id: string }> }) {
+  await connection();
+  const found = await getCase((await params).id);
+  if (!found) notFound();
+  const { id, verdict, facts, analysis, status } = found;
+  const resolved = status === "resolved";
+
+  return (
+    <>
+      <p>
+        <Link href="/equipo">Volver a la bandeja</Link>
+      </p>
+      <h1>
+        {found.ref} · {found.customer}
+      </h1>
+      <div className="case-head">
+        <PriorityBadge priority={verdict.priority} />
+        <strong>{verdict.reason}</strong>
+        {verdict.dueAt && <span>Vence {formatDate(verdict.dueAt)}</span>}
+        <span className="case-status">{STATUS_LABELS[status]}</span>
+      </div>
+      {analysis === "failed" && (
+        <p className="warning">No pudimos analizar el mensaje. Leelo y elegí el tipo a mano.</p>
+      )}
+      {analysis === "pending" && <p className="warning">El análisis todavía está pendiente.</p>}
+      {found.draftWarning && <p className="warning">{found.draftWarning}</p>}
+
+      <div className="detail">
+        <div className="column">
+          <section className="panel">
+            <h2>Mensajes</h2>
+            <ol className="messages" aria-live="polite">
+              {found.messages.map((message) => (
+                <li
+                  key={message.id}
+                  className={message.author === "team" ? "bubble bubble-own" : "bubble bubble-team"}
+                >
+                  <span className="bubble-author">{message.author === "team" ? "Equipo" : found.customer}</span>
+                  <p>{message.text}</p>
+                  {message.photo && (
+                    <a href={photoUrl(message.photo)} target="_blank" rel="noreferrer">
+                      <img src={photoUrl(message.photo)} alt="Foto del cliente (abrir en grande)" />
+                    </a>
+                  )}
+                  <time dateTime={message.sentAt}>{formatDate(message.sentAt)}</time>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section className="panel">
+            <h2>Qué entendimos</h2>
+            {facts ? <FactList facts={facts} /> : <p>Sin datos: revisar a mano.</p>}
+          </section>
+        </div>
+
+        <div className="column">
+          <section className="panel">
+            <h2>Qué corresponde</h2>
+            <dl>
+              <div>
+                <dt>Acción</dt>
+                <dd>{verdict.action}</dd>
+              </div>
+              <div>
+                <dt>Cobertura: {COVERAGE_LABELS[verdict.coverage.status]}</dt>
+                <dd>{verdict.coverage.detail}</dd>
+              </div>
+              <div>
+                <dt>Aprobación</dt>
+                <dd>
+                  {!verdict.needsApproval
+                    ? "No hace falta"
+                    : `${found.approved ? "Aprobada" : "Pendiente"}. ${verdict.approvalReason}`}
+                </dd>
+              </div>
+            </dl>
+          </section>
+          {resolved ? (
+            <p className="ok">Caso resuelto. Si el cliente vuelve a escribir, se reabre.</p>
+          ) : (
+            <>
+              <ReplyForm key={`reply-${id}`} caseId={id} draft={found.draft} />
+              <CloseForm
+                caseId={id}
+                actionDone={found.actionDone}
+                needsApproval={verdict.needsApproval}
+                approved={found.approved}
+                isManager={(await readRole()) === "manager"}
+              />
+              <CaseDataForm key={`data-${id}`} caseId={id} type={facts?.type ?? ""} order={found.order} />
+            </>
+          )}
+        </div>
+      </div>
+      <AutoRefresh />
+    </>
+  );
+}

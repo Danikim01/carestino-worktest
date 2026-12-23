@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"lib/**/*.test.ts\"",
+    "test": "node --test \"lib/**/*.test.ts\" \"app/**/*.test.ts\"",
     "try": "node scripts/try.ts",
     "check:examples": "node scripts/check-examples.ts"
   },
