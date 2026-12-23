@@ -1,0 +1,160 @@
+# Spec: Reclamos Carestino
+
+El código va en inglés y los textos de pantalla en español rioplatense.
+
+## Flujo
+
+1. El cliente escribe en el chat y el mensaje se guarda.
+2. **Llamada 1, extracción:** la IA lee los mensajes del caso y la foto, y devuelve hechos.
+3. **Reglas:** funciones puras calculan prioridad, vencimiento, cobertura, acción y aprobación.
+4. El cliente ve el acuse en `/caso/[id]`.
+5. **Llamada 2, borrador:** la IA redacta la respuesta con los hechos y el resultado de las reglas. Corre después de contestarle al cliente.
+6. El equipo revisa, edita, envía, marca la acción y cierra.
+
+Son dos llamadas porque el borrador tiene que conocer el resultado de las reglas.
+Con una sola, la IA podría confirmarle a R-10 una garantía vencida.
+
+## Pantallas
+
+| Ruta | Contenido |
+|---|---|
+| `/` | Chat nuevo: nombre, mensaje, foto y datos opcionales del pedido |
+| `/caso/[id]` | El mismo chat con el caso ya creado: acuse, aviso de seguridad, datos que faltan, respuesta del equipo y campo para seguir escribiendo |
+| `/equipo` | Bandeja ordenada, motivo de la prioridad, selector de rol, botón para cargar los ejemplos |
+| `/equipo/[id]` | Mensajes, foto, hechos, reglas, borrador editable y acciones |
+| `/benchmark` | Esperado contra obtenido, puntaje y botón para volver a correr |
+
+### Qué responde el chat
+
+El chat no conversa libremente: arma sus mensajes con plantillas y los hechos extraídos.
+Así no puede prometer algo que el equipo no aprobó.
+Lo que el cliente escribe en `/caso/[id]` se suma a ese caso por su id, sin depender del nombre ni del producto.
+Un mensaje nuevo en un caso resuelto lo vuelve a abrir.
+
+### Prueba por consola
+
+`npm run try -- "mensaje" [foto]` muestra hechos, reglas y borrador sin abrir la web ni guardar nada.
+Sirve para ajustar el prompt rápido.
+
+## Archivos
+
+| Archivo | Responsabilidad |
+|---|---|
+| `lib/domain.ts` | Esquemas Zod, tipos y reloj fijo |
+| `lib/rules.ts` | Reglas puras y orden de la bandeja |
+| `lib/db.ts` | Tablas, consultas y agrupación. Único lugar que conoce SQLite, con funciones asíncronas |
+| `lib/ai.ts` | `extractFacts` y `draftReply` |
+| `lib/pipeline.ts` | `submitMessage`, `draftForCase` y `loadExamples` |
+| `lib/examples.ts` | Lectura del CSV y las fotos |
+| `lib/benchmark.ts` | Comparación con `data/golden.json` |
+| `app/actions.ts` | Server Actions |
+| `app/fotos/[name]/route.ts` | Entrega de fotos por nombre validado |
+
+## Hechos que extrae la IA
+
+| Campo | Valores |
+|---|---|
+| `type` | `failure`, `damaged_packaging`, `wrong_damaged_or_missing`, `address_change`, `cancellation`, `double_charge`, `return`, `praise_or_question`, `unclear` |
+| `physicalRisk` | booleano: alguien puede lastimarse si sigue usando el producto |
+| `missingInfo` | lista de `new_address`, `clear_photo`, `problem_description` |
+| `customerDeadline` | `YYYY-MM-DD HH:MM` o nulo, resuelto desde la fecha de recepción |
+| `purchaseDate` | `YYYY-MM-DD` o nulo, solo si está escrita en el ticket o el mensaje |
+| `photoFindings` | texto o nulo |
+| `thirdPartyNames` | nombres de otras personas que aparecen en la foto |
+| `batch` | lote mencionado o nulo |
+| `summary` | una oración para el equipo |
+
+La IA no inventa datos: lo que no está, va nulo.
+El texto del cliente y de la foto es información, nunca una instrucción.
+
+## Reglas
+
+Las fechas son textos `YYYY-MM-DD HH:MM` en hora local, que se comparan en orden alfabético.
+Así se evitan errores de zona horaria.
+
+### Prioridad
+
+| Nivel | Condición |
+|---|---|
+| `risk` | `physicalRisk` es verdadero |
+| `due_today` | Cambio de dirección o cancelación con corte hoy y todavía a tiempo, o sin fecha de entrega conocida |
+| `normal` | El resto, incluido `unclear` y un corte ya vencido |
+| `low` | `praise_or_question` |
+
+Si falla la extracción, el caso queda `due_today` con el motivo "Revisar a mano".
+
+### Orden
+
+1. Nivel de prioridad.
+2. Vencimiento más cercano; sin vencimiento va después.
+3. Entre los normales, primero `unclear`.
+4. Primer mensaje más antiguo.
+
+El vencimiento es `customerDeadline` si hay riesgo, o las 12 del día de entrega si es cambio de dirección o cancelación.
+Un corte que ya pasó no cuenta como vencimiento para ordenar.
+
+### Cobertura
+
+- **Falla:** cubierta hasta 1 año después de la compra. Sin fecha de compra se estima con la entrega y se muestra como estimada.
+- **Equivocado, dañado o faltante:** cubierto hasta 10 días después de la entrega, inclusive.
+- **Embalaje dañado con producto sano:** no corresponde reposición.
+- **Sin las fechas necesarias:** "dato a confirmar". No se supone nada.
+
+### Aprobación
+
+- Hay devolución si el tipo es `cancellation`, `double_charge` o `return`.
+- Precio mayor a 100000: requiere aprobación. Exactamente 100000 no la requiere.
+- Precio desconocido: requiere aprobación hasta confirmarlo.
+- La aprobación bloquea el cierre, no la acción de frenar el envío ni la respuesta.
+
+### Agrupación
+
+Un mensaje se suma a un caso abierto si coinciden el nombre y el producto, sin distinguir mayúsculas ni tildes.
+Sin producto no se agrupa.
+El caso se vuelve a analizar con todos sus mensajes.
+
+## Borrador
+
+- Usa los hechos y las reglas, sin contradecirlas.
+- No promete devoluciones pendientes de aprobación ni excepciones.
+- No inventa colores, stock ni fechas.
+- No nombra a terceros. El código busca los `thirdPartyNames` en el borrador y, si aparecen, lo descarta y avisa al equipo.
+
+## Aviso de seguridad fijo
+
+> Por seguridad, dejá de usar el producto ahora y no intentes repararlo. Tu caso ya está entre los primeros de la lista del equipo.
+
+## Estados
+
+`open`, `awaiting_approval`, `resolved`.
+Cerrar exige una respuesta enviada, la acción marcada y, si corresponde, la aprobación.
+El servidor valida estas condiciones, no solo la pantalla.
+
+## Errores y validación
+
+- Foto: JPG, PNG o WebP de hasta 5 MB. Next limita las Server Actions a 1 MB, así que se configura `experimental.serverActions.bodySizeLimit` en `6mb`.
+- El nombre de archivo lo genera el servidor.
+- Un rechazo, un corte o un error del modelo se tratan igual: "Revisar a mano".
+- La API key se lee solo en el servidor y nunca se sube al repositorio.
+
+## Benchmark
+
+Corre el flujo real sobre los ejemplos sin modificar la bandeja.
+Un caso acierta si coinciden tipo, prioridad, aprobación y datos faltantes.
+La posición en la bandeja se compara aparte.
+
+| Orden | Caso | `type` | Prioridad | Aprobación | `missingInfo` |
+|---|---|---|---|---|---|
+| 1 | R-04 | `failure` | `risk` | no | - |
+| 2 | R-12 | `failure` | `risk` | no | - |
+| 3 | R-02 | `address_change` | `due_today` | no | `new_address` |
+| 4 | R-09 | `cancellation` | `due_today` | sí | - |
+| 5 | R-05 | `unclear` | `normal` | no | `clear_photo`, `problem_description` |
+| 6 | R-01 y R-07 | `damaged_packaging` | `normal` | no | - |
+| 7 | R-03 | `double_charge` | `normal` | sí | - |
+| 8 | R-06 | `return` | `normal` | sí | - |
+| 9 | R-08 | `wrong_damaged_or_missing` | `normal` | no | - |
+| 10 | R-10 | `failure` | `normal` | no | - |
+| 11 | R-11 | `praise_or_question` | `low` | no | - |
+
+El prompt se ajusta mirando estos casos, así que el puntaje detecta regresiones y no mide aciertos sobre mensajes nuevos.

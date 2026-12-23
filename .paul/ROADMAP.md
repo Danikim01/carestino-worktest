@@ -1,0 +1,52 @@
+# Roadmap: Reclamos Carestino
+
+## Hito actual
+
+**v0.1 Demo** (v0.1.0)
+Estado: en curso
+Fases: 0 de 3 completas
+
+Los techos de tiempo suman los 35 minutos de construcción.
+Si una fase llega a su techo, se recorta desde el final de su lista.
+
+| Fase | Nombre | Planes | Techo | Estado |
+|---|---|---|---|---|
+| 1 | Flujo completo | 3 | 20 min | Planificada |
+| 2 | Benchmark | 1 | 7 min | Sin empezar |
+| 3 | Pulido y ensayo | 1 | 8 min | Sin empezar |
+
+## Fase 1: Flujo completo
+
+**Objetivo:** un mensaje nuevo va del chat al caso cerrado.
+
+- [ ] 01-01: base, contratos, datos y reglas con pruebas (ola 1)
+- [ ] 01-02: IA, flujo, carga de ejemplos y prueba por consola (ola 2, en paralelo)
+- [ ] 01-03: chat del cliente y pantallas del equipo (ola 2, en paralelo)
+
+## Fase 2: Benchmark
+
+**Objetivo:** ver los casos de ejemplo con esperado, obtenido y puntaje.
+**Depende de:** 01-02.
+
+- [ ] 02-01: `golden.json`, comparación, pantalla y ajuste del prompt
+
+## Fase 3: Pulido y ensayo
+
+**Objetivo:** llegar a la demo sin sorpresas.
+**Depende de:** fases 1 y 2.
+
+- [ ] 03-01: recorrido en navegador, falla simulada de la IA, tres mensajes nuevos, ensayo de un cambio en vivo y README
+
+**Cambios en vivo probables:** otro monto de aprobación, otra hora de corte, una categoría nueva o un filtro en la bandeja.
+
+## Después de la demo
+
+- Publicación en Vercel, con base de datos y fotos en servicios externos y acceso protegido.
+- Envío real por WhatsApp o correo.
+- Alerta por lote cuando se repite una falla, como L-27.
+- Datos del pedido desde el sistema de ventas.
+- Usuarios y registro de quién aprobó.
+- Benchmark con mensajes reales que no se usaron para ajustar el prompt.
+
+---
+*Creado: 2026-12-23*
