@@ -125,8 +125,36 @@ test("saveFacts stores facts or marks the analysis failed", async () => {
   await saveFacts(id, null);
   const failed = await read(id);
   assert.equal(failed.analysis, "failed");
+  assert.deepEqual(failed.facts, facts());
+  assert.equal(failed.verdict.priority, "due_today");
+  assert.equal(failed.verdict.reason, "Revisar a mano");
+});
+
+test("a failed analysis without earlier facts is due today", async () => {
+  const { id } = await add();
+  await saveFacts(id, null);
+  const failed = await read(id);
   assert.equal(failed.facts, null);
   assert.equal(failed.verdict.reason, "Revisar a mano");
+});
+
+test("a failed analysis raises a low case and never lowers a risk", async () => {
+  const low = await add();
+  await saveFacts(low.id, facts({ type: "praise_or_question" }));
+  await saveFacts(low.id, null);
+  assert.equal((await read(low.id)).verdict.priority, "due_today");
+  const risk = await add({ order: order({ product: "Silla" }) });
+  await saveFacts(risk.id, facts({ type: "failure", physicalRisk: true }));
+  await saveFacts(risk.id, null);
+  assert.equal((await read(risk.id)).verdict.priority, "risk");
+});
+
+test("a new message and its analysis do not erase a known risk", async () => {
+  const { id } = await add();
+  await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
+  assert.equal((await add({ caseId: id })).verdict.priority, "risk");
+  await saveFacts(id, facts({ type: "praise_or_question" }));
+  assert.equal((await read(id)).verdict.priority, "risk");
 });
 
 test("setType creates minimal facts, clears the draft and keeps existing facts", async () => {
@@ -186,7 +214,7 @@ test("a 150000 cancellation waits for the manager, then closes", async () => {
   const blocked = await closeCase(id);
   assert.equal(blocked.ok, false);
   assert.equal((await read(id)).status, "awaiting_approval");
-  await assert.rejects(approve(id, "agent"), /encargado/);
+  await assert.rejects(approve(id, "agent"), /Solo la persona encargada puede aprobar\./);
   assert.equal((await read(id)).approved, false);
   await approve(id, "manager");
   assert.equal((await read(id)).status, "open");

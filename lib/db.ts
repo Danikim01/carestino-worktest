@@ -124,14 +124,19 @@ function toCase(row: CaseRow): Case {
     .map((message) => ({ ...message }) as Message);
   const facts = parseFacts(row.facts);
   const order = { product: row.product, price: row.price, deliveredAt: row.delivered_at };
-  const verdict = evaluate(facts, order, NOW);
+  const analysis = row.facts && !facts ? "failed" : row.analysis;
+  let verdict = evaluate(facts, order, NOW);
+  if (analysis === "failed" && facts && verdict.priority !== "risk") {
+    const { replyBy } = evaluate(null, order, NOW);
+    verdict = { ...verdict, priority: "due_today", reason: "Revisar a mano", replyBy };
+  }
   return {
     id: row.id,
     ref: row.ref,
     customer: row.customer,
     order,
     messages,
-    analysis: row.facts && !facts ? "failed" : row.analysis,
+    analysis,
     facts,
     verdict,
     draft: row.draft,
@@ -159,11 +164,10 @@ function writeOrder(row: CaseRow, order: Order) {
   ).run(order.product, keyOf(order.product), order.price, order.deliveredAt, order.price, row.id);
 }
 
-function writeFacts(row: CaseRow, facts: Facts | null) {
-  const sameType = parseFacts(row.facts)?.type === facts?.type;
-  sql("UPDATE cases SET facts = ?, analysis = ?, approved = ? WHERE id = ?").run(
-    facts && JSON.stringify(facts),
-    facts ? "done" : "failed",
+function writeFacts(row: CaseRow, facts: Facts) {
+  const sameType = parseFacts(row.facts)?.type === facts.type;
+  sql("UPDATE cases SET facts = ?, analysis = 'done', approved = ? WHERE id = ?").run(
+    JSON.stringify(facts),
     sameType ? row.approved : 0,
     row.id,
   );
@@ -229,7 +233,14 @@ export async function addCustomerMessage(input: {
 }
 
 export async function saveFacts(caseId: string, facts: Facts | null): Promise<void> {
-  writeFacts(requireRow(caseId), facts && factsSchema.parse(facts));
+  const row = requireRow(caseId);
+  if (!facts) {
+    sql("UPDATE cases SET analysis = 'failed' WHERE id = ?").run(caseId);
+    return;
+  }
+  const parsed = factsSchema.parse(facts);
+  const knownRisk = parseFacts(row.facts)?.physicalRisk ?? false;
+  writeFacts(row, { ...parsed, physicalRisk: parsed.physicalRisk || knownRisk });
 }
 
 export async function setType(caseId: string, type: Facts["type"]): Promise<void> {
@@ -271,7 +282,7 @@ export async function setActionDone(caseId: string, done: boolean): Promise<void
 }
 
 export async function approve(caseId: string, role: Role): Promise<void> {
-  if (role !== "manager") throw new Error("Solo el encargado puede aprobar.");
+  if (role !== "manager") throw new Error("Solo la persona encargada puede aprobar.");
   requireRow(caseId);
   sql(
     "UPDATE cases SET approved = 1, status = CASE status WHEN 'awaiting_approval' THEN 'open' ELSE status END WHERE id = ?",
