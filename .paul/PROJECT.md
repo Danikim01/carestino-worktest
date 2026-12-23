@@ -34,7 +34,7 @@ El equipo atiende primero lo que no puede esperar, y ningún cliente queda sin s
 - [ ] R6: la bandeja ordena los casos y explica el motivo de cada prioridad.
 - [ ] R7: el equipo edita y envía la respuesta, marca la acción hecha y cierra el caso.
 - [ ] R8: una devolución de más de $100.000 no se cierra sin aprobación. Hasta $100.000 inclusive la resuelve el equipo.
-- [ ] R9: los mensajes del mismo cliente por el mismo producto se unen en un caso.
+- [ ] R9: los mensajes del mismo cliente por el mismo producto se unen en un caso. En el chat web lo confirma el equipo, para no mostrar el historial de otra persona.
 - [ ] R10: funciona con los 12 mensajes de ejemplo y con mensajes nuevos.
 - [ ] R11: benchmark de esperado contra obtenido, con puntaje.
 - [ ] R12: ninguna respuesta de fondo ni devolución sale sin que una persona la decida, y cada decisión queda registrada.

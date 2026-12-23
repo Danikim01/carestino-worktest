@@ -21,7 +21,7 @@ Si una fase llega a su techo, se recorta desde el final de su lista.
 
 - [x] 01-01: base, contratos, datos y reglas con pruebas (ola 1)
 - [x] 01-02: IA, flujo, carga de ejemplos y prueba por consola (ola 2, en paralelo)
-- [ ] 01-03: chat del cliente y pantallas del equipo (ola 2, en paralelo)
+- [x] 01-03: chat del cliente y pantallas del equipo (ola 2, en paralelo)
 - [ ] 01-04: control humano, con rechazo e historial (ola 3, al integrar)
 
 ## Fase 2: Benchmark

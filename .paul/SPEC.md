@@ -110,9 +110,15 @@ Un corte que ya pasó no cuenta como vencimiento para ordenar.
 
 ### Agrupación
 
-Un mensaje se suma a un caso abierto si coinciden el nombre y el producto, sin distinguir mayúsculas ni tildes.
+Dos mensajes son del mismo caso si coinciden el nombre y el producto, sin distinguir mayúsculas ni tildes.
 Sin producto no se agrupa.
-El caso se vuelve a analizar con todos sus mensajes.
+
+- **Carga de ejemplos:** se unen solos, porque los datos vienen de Carestino.
+- **Chat web:** nunca se unen solos. El nombre lo escribe cualquiera, y unirlos mostraría el historial de otra persona. El caso nuevo aparece como "Posible repetido" y el equipo decide si lo une.
+- **Mismo enlace:** lo que se escribe en `/caso/[id]` se suma a ese caso.
+
+Al unir, los mensajes pasan al caso más antiguo, se vuelve a analizar y queda en el historial.
+El enlace del caso unido lleva al caso que lo recibió.
 
 ## Borrador
 
@@ -145,6 +151,7 @@ La IA propone y una persona decide.
 | Respuesta al cliente | La IA redacta, el equipo edita y envía. Nunca sale sola |
 | Frenar un envío, reponer o devolver | El equipo lo hace y lo marca |
 | Devolución de más de $100.000 | La persona encargada aprueba o rechaza con un motivo |
+| Unir casos repetidos | La app los sugiere, el equipo confirma |
 | Cierre | El equipo, si el servidor valida que está todo |
 
 Un rechazo devuelve el caso al equipo con el motivo.
