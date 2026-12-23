@@ -1,0 +1,13 @@
+[
+  { "order": 1, "ids": ["R-04"], "type": "failure", "priority": "risk", "needsApproval": false, "missingInfo": [] },
+  { "order": 2, "ids": ["R-12"], "type": "failure", "priority": "risk", "needsApproval": false, "missingInfo": [] },
+  { "order": 3, "ids": ["R-02"], "type": "address_change", "priority": "due_today", "needsApproval": false, "missingInfo": ["new_address"] },
+  { "order": 4, "ids": ["R-09"], "type": "cancellation", "priority": "due_today", "needsApproval": true, "missingInfo": [] },
+  { "order": 5, "ids": ["R-05"], "type": "unclear", "priority": "normal", "needsApproval": false, "missingInfo": ["clear_photo", "problem_description"] },
+  { "order": 6, "ids": ["R-01", "R-07"], "type": "damaged_packaging", "priority": "normal", "needsApproval": false, "missingInfo": [] },
+  { "order": 7, "ids": ["R-03"], "type": "double_charge", "priority": "normal", "needsApproval": true, "missingInfo": [] },
+  { "order": 8, "ids": ["R-06"], "type": "return", "priority": "normal", "needsApproval": true, "missingInfo": [] },
+  { "order": 9, "ids": ["R-08"], "type": "wrong_damaged_or_missing", "priority": "normal", "needsApproval": false, "missingInfo": [] },
+  { "order": 10, "ids": ["R-10"], "type": "failure", "priority": "normal", "needsApproval": false, "missingInfo": [] },
+  { "order": 11, "ids": ["R-11"], "type": "praise_or_question", "priority": "low", "needsApproval": false, "missingInfo": [] }
+]

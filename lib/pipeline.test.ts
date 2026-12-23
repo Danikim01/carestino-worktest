@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { beforeEach, test } from "node:test";
+import { runBenchmark } from "./benchmark.ts";
+import { addCustomerMessage, getCase, listCases, resetAll, saveFacts, sendReply } from "./db.ts";
+import type { Facts, Order } from "./domain.ts";
+import { parseCsv } from "./examples.ts";
+import { draftForCase, loadExamples, resolvePhotoPath, setAi, submitMessage } from "./pipeline.ts";
+
+process.env.DB_PATH = ":memory:";
+
+const order: Order = { product: "Cochecito", price: 1000, deliveredAt: null };
+
+const facts = (over: Partial<Facts> = {}): Facts => ({
+  type: "failure",
+  physicalRisk: false,
+  missingInfo: [],
+  customerDeadline: null,
+  purchaseDate: null,
+  photoFindings: null,
+  thirdPartyNames: [],
+  batch: null,
+  summary: "Resumen",
+  ...over,
+});
+
+const submit = (over: Partial<Parameters<typeof submitMessage>[0]> = {}) =>
+  submitMessage({ customer: "Nora Quiroga", text: "Se rompió", order, photo: null, ...over });
+
+const read = async (id: string) => (await getCase(id))!;
+
+const fail = async (): Promise<never> => {
+  throw new TypeError("boom");
+};
+
+beforeEach(async () => {
+  await resetAll();
+  setAi({ extractFacts: async () => facts(), draftReply: async () => "Hola Nora, lo revisamos." });
+});
+
+test("the message is saved before the AI runs and survives its failure", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  let saved = 0;
+  setAi({
+    extractFacts: async () => {
+      saved = (await listCases())[0].messages.length;
+      return fail();
+    },
+  });
+  const { caseId } = await submit();
+  const failed = await read(caseId);
+  assert.equal(saved, 1);
+  assert.equal(failed.analysis, "failed");
+  assert.equal(failed.messages[0].text, "Se rompió");
+  assert.equal(failed.verdict.reason, "Revisar a mano");
+  assert.equal(JSON.stringify(logged.mock.calls.map((c) => c.arguments)).includes("boom"), false);
+});
+
+test("extraction receives every message and photo of the case", async () => {
+  const seen: number[][] = [];
+  setAi({
+    extractFacts: async ({ messages, photos }) => {
+      seen.push([messages.length, photos.length]);
+      return facts();
+    },
+  });
+  const bytes = new Uint8Array([1, 2, 3]);
+  const { caseId } = await submit({ photo: { bytes, mediaType: "image/png" } });
+  await submit({ caseId });
+  const name = (await read(caseId)).messages[0].photo!;
+  assert.deepEqual(seen, [[1, 1], [2, 1]]);
+  assert.ok(existsSync(resolvePhotoPath(name)!));
+  await rm(resolvePhotoPath(name)!);
+});
+
+test("resolvePhotoPath accepts only plain known file names", () => {
+  assert.equal(resolvePhotoPath("R-04.jpg"), "data/fotos/R-04.jpg");
+  for (const name of ["../mensajes.csv", "fotos/R-04.jpg", "..", "R-04.jpg\0", "nope.jpg", "mensajes.csv"]) {
+    assert.equal(resolvePhotoPath(name), null);
+  }
+});
+
+test("draftForCase saves the draft, and skips unclassified or answered cases", async () => {
+  const { caseId } = await submit();
+  await draftForCase(caseId);
+  assert.equal((await read(caseId)).draft, "Hola Nora, lo revisamos.");
+
+  let calls = 0;
+  setAi({ draftReply: async () => String(++calls) });
+  await sendReply(caseId, "Listo");
+  await draftForCase(caseId);
+  const unclassified = await addCustomerMessage({ customer: "Ana", text: "x", photo: null, order });
+  await draftForCase(unclassified.id);
+  assert.equal(calls, 0);
+});
+
+test("a draft naming a third party is discarded with a warning", async () => {
+  setAi({ extractFacts: async () => facts({ thirdPartyNames: ["Marta Gómez"] }) });
+  const { caseId } = await submit();
+  for (const draft of ["Es el paquete de MARTA GOMEZ.", "La etiqueta dice gomez.", "Era para Marta."]) {
+    setAi({ draftReply: async () => draft });
+    await draftForCase(caseId);
+    assert.equal((await read(caseId)).draft, null, draft);
+    assert.match((await read(caseId)).draftWarning!, /otra persona/);
+  }
+});
+
+test("a surname shared with the customer does not discard the draft", async () => {
+  setAi({ extractFacts: async () => facts({ thirdPartyNames: ["Marta Quiroga"] }) });
+  const { caseId } = await submit();
+  await draftForCase(caseId);
+  assert.equal((await read(caseId)).draft, "Hola Nora, lo revisamos.");
+});
+
+test("a failed draft is stored as a warning", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { caseId } = await submit();
+  setAi({ draftReply: fail });
+  await draftForCase(caseId);
+  const current = await read(caseId);
+  assert.equal(current.draft, null);
+  assert.match(current.draftWarning!, /No se pudo/);
+});
+
+test("a stale draft is not saved", async () => {
+  const { caseId } = await submit();
+  setAi({
+    draftReply: async () => {
+      await addCustomerMessage({ caseId, customer: "Nora Quiroga", text: "Otra cosa", photo: null, order });
+      return "Viejo";
+    },
+  });
+  await draftForCase(caseId);
+  assert.equal((await read(caseId)).draft, null);
+  assert.equal((await read(caseId)).draftWarning, null);
+});
+
+test("a stale extraction does not overwrite a newer one", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  setAi({
+    extractFacts: async ({ messages }) => {
+      if (messages.length === 1) await gate;
+      return facts({ summary: String(messages.length) });
+    },
+  });
+  const first = submit();
+  while ((await listCases()).length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const [{ id }] = await listCases();
+  await submit({ caseId: id });
+  release();
+  await first;
+  assert.equal((await read(id)).facts?.summary, "2");
+});
+
+test("loadExamples loads once, groups Nora and works four cases at a time", async () => {
+  let running = 0;
+  let peak = 0;
+  let calls = 0;
+  setAi({
+    extractFacts: async () => {
+      calls++;
+      peak = Math.max(peak, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running--;
+      return facts();
+    },
+  });
+  await loadExamples();
+  await loadExamples();
+  const cases = await listCases();
+  assert.equal(cases.length, 11);
+  assert.equal(calls, 11);
+  assert.equal(peak, 4);
+  const nora = cases.find((c) => c.ref === "R-01")!;
+  assert.deepEqual(nora.messages.map((m) => [m.id, m.sentAt]), [
+    ["R-01", "2027-03-09 17:40"],
+    ["R-07", "2027-03-09 22:40"],
+  ]);
+  assert.ok(cases.every((c) => c.draft));
+  assert.equal(cases.find((c) => c.ref === "R-04")!.messages[0].photo, "R-04.jpg");
+});
+
+test("parseCsv handles quotes, commas and newlines inside quotes", () => {
+  assert.deepEqual(parseCsv('a,b,c\r\n1,"x, ""y""\nz",\n'), [{ a: "1", b: 'x, "y"\nz', c: "" }]);
+});
+
+test("runBenchmark scores every case, survives a failure and leaves the inbox alone", async (t) => {
+  t.mock.method(console, "error", () => {});
+  setAi({
+    extractFacts: async ({ messages }) => {
+      if (messages[0].id === "R-03") return fail();
+      return facts({ type: "praise_or_question" });
+    },
+  });
+  const result = await runBenchmark();
+  assert.equal(result.total, 11);
+  assert.equal(result.passed, 1);
+  assert.equal(result.cases.find((c) => c.ids[0] === "R-11")!.pass, true);
+  const failed = result.cases.find((c) => c.ids[0] === "R-03")!;
+  assert.equal(failed.pass, false);
+  assert.equal(failed.actual, null);
+  assert.equal(new Set(result.cases.map((c) => c.position)).size, 11);
+  assert.equal((await listCases()).length, 0);
+});
