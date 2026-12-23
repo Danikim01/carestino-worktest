@@ -215,6 +215,8 @@ test("explains the cutoff", () => {
   assert.match(today, /hasta las 12 de ese día/);
   assert.match(today, /Tu entrega es hoy, así que estás a tiempo hasta las 12\./);
   assert.doesNotMatch(today, neverConfirms);
+  assert.match(today, /La cancelación la tiene que confirmar/);
+  assert.match(explain({ type: "address_change" }, { deliveredAt: "2027-03-10 16:00" }), /El cambio de dirección lo tiene que confirmar/);
   assert.doesNotMatch(today, /persona encargada/);
   assert.match(explain(cancel, { deliveredAt: "2027-03-11 16:00" }), /11\/03\/2027.*a tiempo hasta las 12 de ese día/);
   const late = explain(cancel, { deliveredAt: "2027-03-10 16:00" }, "2027-03-10 12:30");

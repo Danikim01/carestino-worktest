@@ -9,7 +9,7 @@ function cutoffLines(type: Facts["type"], order: Order, now: string): string[] {
   if (!day) return ["¿Qué día está programada la entrega? Lo necesitamos para ver si estás a tiempo."];
   const today = day === now.slice(0, 10);
   const hour = clockLabel(LIMITS.cutoffTime);
-  const request = type === "cancellation" ? "La cancelación" : "El cambio de dirección";
+  const request = type === "cancellation" ? "La cancelación la" : "El cambio de dirección lo";
   if (now > `${day} ${LIMITS.cutoffTime}`) {
     return [
       `Tu entrega ${today ? "es hoy" : `era el ${showDay(day)}`} y el corte de las ${hour} de ese día ya pasó.`,
@@ -20,7 +20,7 @@ function cutoffLines(type: Facts["type"], order: Order, now: string): string[] {
     today
       ? `Tu entrega es hoy, así que estás a tiempo hasta las ${hour}.`
       : `Tu entrega es el ${showDay(day)}, así que estás a tiempo hasta las ${hour} de ese día.`,
-    `${request} lo tiene que confirmar una persona del equipo.`,
+    `${request} tiene que confirmar una persona del equipo.`,
   ];
 }
 

@@ -1,0 +1,120 @@
+.scores,
+.cases {
+  list-style: none;
+  padding: 0;
+}
+
+.scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+.scores li {
+  display: grid;
+  min-width: 9rem;
+  padding: 0.75rem var(--space);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.scores strong {
+  font-size: 1.8rem;
+}
+
+.cases {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(30rem, 100%), 1fr));
+  gap: var(--space);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: var(--space);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.failed {
+  border: 2px solid var(--danger);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.pass {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.fail {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.message p,
+.meta {
+  margin: 0;
+}
+
+.message img {
+  display: block;
+  width: 6rem;
+  height: 6rem;
+  margin-top: 0.4rem;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.table {
+  width: 100%;
+  margin-top: auto;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  overflow-wrap: break-word;
+}
+
+.table th,
+.table td {
+  padding: 0.35rem 0.25rem;
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--border);
+}
+
+.table thead th {
+  color: var(--muted);
+}
+
+.mismatch {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.mark {
+  display: block;
+  font-weight: 400;
+}
+
+.mismatch .mark {
+  font-weight: 700;
+}
