@@ -489,12 +489,18 @@ export async function reject(caseId: string, role: Role, reason: string): Promis
   decide(caseId, role, { status: "rejected", reason: reason.trim() });
 }
 
-export async function dismissRisk(caseId: string, role: Role, reason: string): Promise<void> {
+export async function dismissRisk(caseId: string, role: Role, reason: string, seenMessageId?: string): Promise<void> {
   if (!reason.trim()) throw new Error("Escribí el motivo.");
   transaction(() => {
     const row = requireRow(caseId);
     const facts = parseFacts(row.facts);
     if (!facts?.physicalRisk) throw new Error("El caso no tiene riesgo físico marcado.");
+    if (row.analysis === "pending") throw new Error("Todavía estamos leyendo el último mensaje. Esperá un momento.");
+    const latest = sql("SELECT id FROM messages WHERE case_id = ? AND author = 'customer' ORDER BY seq DESC LIMIT 1").get(
+      row.id,
+    );
+    if (seenMessageId && latest?.id !== seenMessageId)
+      throw new Error("Llegó un mensaje nuevo. Leelo antes de descartar el riesgo.");
     sql("UPDATE cases SET facts = ?, draft = NULL, draft_warning = NULL WHERE id = ?").run(
       JSON.stringify({ ...facts, physicalRisk: false }),
       row.id,

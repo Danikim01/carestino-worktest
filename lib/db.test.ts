@@ -376,6 +376,17 @@ test("a dismissed risk needs a reason, survives a failed analysis and marks olde
   await assert.rejects(dismissRisk(id, "agent", "x"), /riesgo/);
 });
 
+test("a risk cannot be dismissed over a message that was not read yet", async () => {
+  const { id, messages } = await add();
+  await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
+  await add({ caseId: id, text: "Se soltó la rueda" });
+  await assert.rejects(dismissRisk(id, "agent", "Adorno"), /leyendo/);
+  await saveFacts(id, facts({ type: "failure", physicalRisk: true }));
+  await assert.rejects(dismissRisk(id, "agent", "Adorno", messages[0].id), /mensaje nuevo/);
+  await dismissRisk(id, "agent", "Adorno", (await read(id)).messages.at(-1)!.id);
+  assert.equal((await read(id)).facts?.physicalRisk, false);
+});
+
 test("web messages never join another case, the team sees the duplicate and merges it", async () => {
   const older = await add({ text: "Primero", order: order({ price: null }) });
   await saveFacts(older.id, facts());

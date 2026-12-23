@@ -157,11 +157,13 @@ export async function requestRefundApproval(caseId: string): Promise<Result> {
   return onOpenCase(caseId, async (id) => requestApproval(id, await readRole()));
 }
 
-export async function dismissCaseRisk(caseId: string, reason: string): Promise<Result> {
+export async function dismissCaseRisk(caseId: string, reason: string, seenMessageId: string): Promise<Result> {
+  const seen = z.string().min(1).max(100).safeParse(seenMessageId);
+  if (!seen.success) return fail(SAVE_FAILED);
   const parsed = reasonSchema.safeParse(reason);
   if (!parsed.success) return fail(parsed.error.issues[0].message);
   return onOpenCase(caseId, async (id) => {
-    await dismissRisk(id, await readRole(), parsed.data);
+    await dismissRisk(id, await readRole(), parsed.data, seen.data);
     after(() => draftForCase(id));
   });
 }

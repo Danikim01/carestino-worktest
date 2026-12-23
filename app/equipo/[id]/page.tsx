@@ -135,7 +135,7 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
                   {!verdict.needsApproval
                     ? "No hace falta"
                     : `${APPROVAL_LABELS[refundDecision.status]}. ${verdict.approvalReason}`}
-                  {refundDecision.reason && ` Motivo del rechazo: ${refundDecision.reason}`}
+                  {refundDecision.reason && `. Motivo del rechazo: ${refundDecision.reason}`}
                 </dd>
               </div>
             </dl>
@@ -164,7 +164,11 @@ export default async function TeamCasePage({ params }: { params: Promise<{ id: s
                 isRefund={verdict.isRefund}
                 refundBlocked={refundBlocked}
               />
-              {facts?.physicalRisk && <RiskForm key={`risk-${id}`} caseId={id} />}
+              {facts?.physicalRisk && <RiskForm
+                  key={`risk-${id}`}
+                  caseId={id}
+                  seenMessageId={found.messages.findLast((message) => message.author === "customer")?.id ?? ""}
+                />}
               <CaseDataForm key={`data-${id}`} caseId={id} type={facts?.type ?? ""} order={found.order} />
             </>
           )}

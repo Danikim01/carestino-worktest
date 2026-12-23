@@ -174,7 +174,7 @@ export function RefundForm(props: {
       <h2>Aprobación de la devolución</h2>
       <p className="flush">
         <strong>{DECISION_LABELS[decision.status]}.</strong> {approvalReason}
-        {decision.reason && <span> Motivo: {decision.reason}</span>}
+        {decision.reason && <span>. Motivo: {decision.reason}</span>}
       </p>
       {!isManager && (
         <p className="muted flush">Solo la persona encargada puede aprobar o rechazar. Cambiá el rol arriba.</p>
@@ -192,11 +192,11 @@ export function RefundForm(props: {
           rows={2}
           maxLength={500}
           value={reason}
-          disabled={!isManager || refundDone}
+          disabled={!isManager || refundDone || decision.status === "rejected"}
           onChange={(event) => setReason(event.target.value)}
         />
       </label>
-      <button type="submit" className="danger" disabled={pending || !isManager || refundDone}>
+      <button type="submit" className="danger" disabled={pending || !isManager || refundDone || decision.status === "rejected"}>
         Rechazar devolución
       </button>
       {pendingDecision && (
@@ -214,7 +214,7 @@ export function RefundForm(props: {
   );
 }
 
-export function RiskForm({ caseId }: { caseId: string }) {
+export function RiskForm({ caseId, seenMessageId }: { caseId: string; seenMessageId: string }) {
   const [reason, setReason] = useState("");
   const { pending, run, status } = useAction();
 
@@ -223,7 +223,7 @@ export function RiskForm({ caseId }: { caseId: string }) {
       className="panel fields"
       onSubmit={(event) => {
         event.preventDefault();
-        run(() => dismissCaseRisk(caseId, reason), "Riesgo descartado.");
+        run(() => dismissCaseRisk(caseId, reason, seenMessageId), "Riesgo descartado.");
       }}
     >
       <h2>¿Falsa alarma?</h2>

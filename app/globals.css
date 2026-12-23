@@ -528,8 +528,7 @@ dd {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
+  gap: 0.6rem var(--space);
   margin-top: var(--space);
 }
 
@@ -539,6 +538,10 @@ dd {
 
 .history {
   margin-top: var(--space);
+}
+
+.history dl {
+  margin-top: 0.4rem;
 }
 
 .history ol {

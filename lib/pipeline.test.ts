@@ -9,6 +9,7 @@ import {
   dismissRisk,
   getCase,
   listCases,
+  mergeCases,
   reject,
   resetAll,
   saveFacts,
@@ -16,7 +17,7 @@ import {
 } from "./db.ts";
 import type { Facts, Order } from "./domain.ts";
 import { parseCsv } from "./examples.ts";
-import { draftForCase, loadExamples, resolvePhotoPath, setAi, submitMessage } from "./pipeline.ts";
+import { analyze, draftForCase, loadExamples, resolvePhotoPath, setAi, submitMessage } from "./pipeline.ts";
 
 process.env.DB_PATH = ":memory:";
 
@@ -236,20 +237,18 @@ test("a new risk is kept even if the full analysis fails", async (t) => {
   assert.equal((await read(caseId)).analysis, "failed");
 });
 
-test("a dismissal made while the analysis runs is not undone", async () => {
-  const { caseId } = await (setAi({ extractFacts: riskOn("rota") }), submit({ text: "La traba está rota" }));
-  let dismissed = false;
+test("an analysis that finishes after a merge is not saved on the other case", async () => {
+  const older = await submit({ text: "Primero" });
+  const newer = await addCustomerMessage({ customer: "Nora Quiroga", text: "Segundo", photo: null, order });
   setAi({
-    extractFacts: async (input) => {
-      if (!dismissed) {
-        dismissed = true;
-        await dismissRisk(caseId, "agent", "Es decorativa");
-      }
-      return riskOn("rota")(input);
+    extractFacts: async () => {
+      await mergeCases(newer.id, older.caseId, "agent");
+      return facts({ type: "return" });
     },
   });
-  await submit({ caseId, text: "Hola" });
-  assert.equal((await read(caseId)).facts?.physicalRisk, false);
+  await analyze(newer.id);
+  assert.equal((await read(older.caseId)).analysis, "pending");
+  assert.equal((await read(older.caseId)).facts?.type, "failure");
 });
 
 test("the draft is rewritten after a decision, even if the team had already replied", async () => {

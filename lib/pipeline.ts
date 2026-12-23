@@ -85,8 +85,6 @@ async function tryExtract(messages: Message[], order: Order): Promise<Facts | nu
   }
 }
 
-const reviewState = (current: Case) => JSON.stringify(current.unreviewed?.map((message) => message.id) ?? null);
-
 export async function analyze(caseId: string): Promise<void> {
   const before = await getCase(caseId);
   if (!before) return;
@@ -96,8 +94,7 @@ export async function analyze(caseId: string): Promise<void> {
     before.unreviewed?.length ? tryExtract(before.unreviewed, before.order) : null,
   ]);
   const after = await getCase(caseId);
-  if (!after || lastCustomerMessage(after) !== lastCustomerMessage(before)) return;
-  if (reviewState(after) !== reviewState(before)) return analyze(caseId);
+  if (!after || after.id !== before.id || lastCustomerMessage(after) !== lastCustomerMessage(before)) return;
 
   let facts = full;
   if (facts && dismissed)
