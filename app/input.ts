@@ -22,6 +22,12 @@ export const replySchema = z
   .min(1, "La respuesta no puede estar vacía.")
   .max(3000, "La respuesta no puede superar los 3000 caracteres.");
 
+export const reasonSchema = z
+  .string()
+  .trim()
+  .min(1, "Escribí el motivo.")
+  .max(500, "El motivo no puede superar los 500 caracteres.");
+
 const isRealDateTime = (value: string) => {
   const date = new Date(`${value.replace(" ", "T")}Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 16).replace("T", " ") === value;

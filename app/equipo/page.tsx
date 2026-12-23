@@ -31,6 +31,14 @@ function CaseCard({ item, position }: { item: Case; position: number | null }) {
         <strong>{verdict.reason}</strong>
         {verdict.dueAt && <span> · Vence {formatDate(verdict.dueAt)}</span>}
       </p>
+      {item.duplicateOf && (
+        <p className="warning">
+          Posible repetido de <Link href={`/equipo/${item.duplicateOf.id}`}>{item.duplicateOf.ref}</Link>
+        </p>
+      )}
+      {item.refundDecision.status === "rejected" && verdict.needsApproval && status !== "resolved" && (
+        <p className="warning">Devolución rechazada: falta cerrar con el cliente.</p>
+      )}
       {facts?.summary && <p>{facts.summary}</p>}
       <p className="case-meta">
         {messages.length} {messages.length === 1 ? "mensaje" : "mensajes"}
